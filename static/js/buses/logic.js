@@ -113,8 +113,9 @@ export function matchPlace(places, position) {
  * With `includeTight`, buses that have not left yet but no longer fit are
  * kept too, tagged by `fit`: 'ok' (walk + buffer fits), 'no-buffer' (only the
  * walk fits — leave now) or 'too-late' (not even the walk fits).
+ * With `includePast`, buses that already left are kept as well, tagged 'past'.
  */
-export function catchable(connections, { stopId, now, walk = 0, buffer = 0, day, includeTight = false }) {
+export function catchable(connections, { stopId, now, walk = 0, buffer = 0, day, includeTight = false, includePast = false }) {
   const walkMs = walk * 60000;
   const marginMs = (walk + buffer) * 60000;
   const out = [];
@@ -124,8 +125,14 @@ export function catchable(connections, { stopId, now, walk = 0, buffer = 0, day,
     const untilMs = boarding.at.getTime() - now.getTime();
     let fit = 'ok';
     if (untilMs < marginMs) {
-      if (!includeTight || untilMs < 0) continue;
-      fit = untilMs >= walkMs ? 'no-buffer' : 'too-late';
+      if (untilMs < 0) {
+        if (!includePast) continue;
+        fit = 'past';
+      } else if (!includeTight) {
+        continue;
+      } else {
+        fit = untilMs >= walkMs ? 'no-buffer' : 'too-late';
+      }
     }
     out.push({
       connection,

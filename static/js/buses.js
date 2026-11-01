@@ -53,6 +53,7 @@ let _day = isoDay(new Date());
 let _position = null;        // { lat, lon, accuracy }
 let _locationError = '';
 let _schedules = new Map();  // "direction|day" → response
+let _showPast = false;       // "Zdążę" also lists buses that already left
 let _expanded = new Set();   // connection ids with the stop list open
 let _places = [];            // [{ id, name, lat, lon, stop_id, walk }]
 let _placesOpen = false;
@@ -387,6 +388,7 @@ function _destLabel(arrival, connection) {
 
 function _cardSub({ fit, minutesLeft, walk, leaveAt }) {
   const left = minutesLeft < 1 ? 'odjeżdża teraz' : `za ${formatMinutes(minutesLeft)}`;
+  if (fit === 'past') return `odjechał ${formatMinutes(-minutesLeft)} temu`;
   if (fit === 'no-buffer') return `${left} · wyjdź teraz, bez zapasu`;
   if (fit === 'too-late') return `${left} · dojście ${walk} min, nie zdążysz spacerem`;
   return `${left} · wyjdź najpóźniej ${formatTime(leaveAt)}`;
@@ -409,7 +411,7 @@ function _renderCatch(body) {
   const destId = _destId();
   // Buses that no longer fit walk + buffer stay visible in orange until they leave.
   const list = catchable(result.schedule.connections, {
-    stopId: boarding.stop.id, now: new Date(), walk, buffer, day: today, includeTight: true,
+    stopId: boarding.stop.id, now: new Date(), walk, buffer, day: today, includeTight: true, includePast: _showPast,
   })
     .map((item) => ({ ...item, arrival: arrivalAt(item.connection, destId, boarding.stop.id, today) }))
     .filter((item) => item.arrival);
@@ -425,8 +427,9 @@ function _renderCatch(body) {
   const nextId = (list.find((item) => item.fit === 'ok') || {}).connection?.id;
   const cards = list.map(({ connection, boarding: board, leaveBy, minutesLeft, arrival, fit }) => {
     const open = _expanded.has(connection.id);
-    const tight = fit !== 'ok';
-    const state = tight ? ' buses-card-tight' : connection.id === nextId ? ' buses-card-next' : '';
+    const past = fit === 'past';
+    const tight = fit !== 'ok' && !past;
+    const state = past ? ' buses-card-past' : tight ? ' buses-card-tight' : connection.id === nextId ? ' buses-card-next' : '';
     const destLabel = _destLabel(arrival, connection);
     const alertId = _alertId(today, connection.id, boarding.stop.id);
     const alertOn = _alerts.has(alertId);
@@ -446,14 +449,26 @@ function _renderCatch(body) {
             </span>
             <span class="buses-chevron">▾</span>
           </button>
-          ${tight && !alertOn ? '' : `<button type="button" class="buses-bell${alertOn ? ' active' : ''}" aria-pressed="${alertOn}"
+          ${(tight || past) && !alertOn ? '' : `<button type="button" class="buses-bell${alertOn ? ' active' : ''}" aria-pressed="${alertOn}"
                   title="${alertOn ? 'Usuń przypomnienie' : `Przypomnij o ${formatTime(leaveAt)}`}"
                   aria-label="${alertOn ? 'Usuń przypomnienie' : `Przypomnij o ${formatTime(leaveAt)}`}">${BELL_ICON}</button>`}
         </div>
         ${open ? _stopsHtml(connection, [boarding.stop.id, arrival.stop && arrival.stop.stop_id].filter(Boolean)) : ''}
       </div>`;
   }).join('');
-  body.innerHTML = `<div class="buses-cards">${cards}</div>${_footerHtml(result)}`;
+  const older = _showPast ? '' : '<button type="button" class="buses-link-btn buses-older" id="buses-older">↑ Wcześniejsze</button>';
+  const scroll = body.scrollTop;
+  body.innerHTML = `${older}<div class="buses-cards">${cards}</div>${_footerHtml(result)}`;
+  body.scrollTop = scroll;
+}
+
+function _showEarlier() {
+  if (_showPast || _tab !== 'catch') return;
+  _showPast = true;
+  _renderBody();
+  const body = document.querySelector('#buses-modal .buses-body');
+  const first = body && body.querySelector('.buses-card:not(.buses-card-past)');
+  if (first) body.scrollTop = first.offsetTop - body.offsetTop - 8;
 }
 
 function _renderDay(body) {
@@ -543,6 +558,8 @@ function _onClick(e) {
     _savePrefs();
     _render();
     _load();
+  } else if (target.id === 'buses-older') {
+    _showEarlier();
   } else if (target.id === 'buses-locate') {
     _locate();
   } else if (target.id === 'buses-refresh') {
@@ -629,6 +646,7 @@ export async function openBuses() {
   _tab = 'catch';
   _day = isoDay(new Date());
   _expanded = new Set();
+  _showPast = false;
   _placesOpen = false;
 
   const modal = document.createElement('div');
@@ -654,6 +672,15 @@ export async function openBuses() {
   const content = modal.querySelector('.modal-content');
   const header = modal.querySelector('.modal-header');
   if (content && header) makeWindowDraggable(modal, { content, header });
+
+  // Pulling the list down (or wheeling up) at its top reveals buses that already left.
+  const body = modal.querySelector('.buses-body');
+  let touchY = null;
+  body.addEventListener('wheel', (e) => { if (e.deltaY < 0 && body.scrollTop === 0) _showEarlier(); }, { passive: true });
+  body.addEventListener('touchstart', (e) => { touchY = body.scrollTop === 0 ? e.touches[0].clientY : null; }, { passive: true });
+  body.addEventListener('touchmove', (e) => {
+    if (touchY !== null && e.touches[0].clientY - touchY > 40) { touchY = null; _showEarlier(); }
+  }, { passive: true });
 
   document.getElementById('buses-close').addEventListener('click', closeBuses);
   content.addEventListener('click', _onClick);

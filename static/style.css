@@ -41695,6 +41695,8 @@ body.settings-sidebar-resize-active {
   color: var(--warn, #f0ad4e);
   opacity: 1;
 }
+.buses-card-past { opacity: 0.5; }
+.buses-older { display: block; margin: 0 auto 8px; }
 .buses-card-info {
   display: flex;
   flex-direction: column;

@@ -114,3 +114,15 @@ test('includeTight keeps buses that still run but no longer fit walk + buffer', 
     [['late', 'too-late', 4], ['rush', 'no-buffer', 12], ['fine', 'ok', 21]],
   );
 });
+
+test('includePast also lists buses that already left, tagged past', () => {
+  const connections = [
+    connection('gone', [['mda', '06:30'], ['agh', '06:35'], ['zabornia', '07:40']]),
+    connection('fine', [['mda', '06:55'], ['agh', '07:01'], ['zabornia', '08:10']]),
+  ];
+  const options = {stopId: 'agh', now: new Date(2026, 9, 27, 6, 40), walk: 7, buffer: 10, day: '2026-10-27'};
+  assert.deepEqual(
+    logic.catchable(connections, {...options, includePast: true}).map((i) => [i.connection.id, i.fit, i.minutesLeft]),
+    [['gone', 'past', -5], ['fine', 'ok', 21]],
+  );
+});
