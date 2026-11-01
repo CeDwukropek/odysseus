@@ -123,6 +123,26 @@ def _safesearch_for(provider: str) -> Optional[str]:
 
 # ── SearXNG ──
 
+_PL_CHARS = set("ąćęłńóśźż")
+_PL_WORDS = frozenset(
+    "jak co gdzie kiedy dlaczego czy jest są nie się na w z do od po dla przez "
+    "oraz lub ale też tak jaki jaka jakie ile który która które przepis pogoda "
+    "cena ceny opinie najlepszy najlepsze polska polsce polski wyniki gdzie "
+    "kupić sposób".split()
+)
+
+
+def _search_language(query: str) -> str:
+    """'pl' for Polish-looking queries, else 'en' (the pin that stops foreign SEO bleed).
+
+    shortcut: char/word heuristic, upgrade to a real language detector if it misfires.
+    """
+    q = query.lower()
+    if _PL_CHARS & set(q):
+        return "pl"
+    return "pl" if sum(w in _PL_WORDS for w in q.split()) >= 2 else "en"
+
+
 _NEWS_HINTS = ("news", "nyheter", "headlines", "breaking", "latest", "today", "idag")
 
 # Default general engines (google/duckduckgo/brave/startpage/wikipedia) are
@@ -154,7 +174,7 @@ def searxng_search_api(query: str, count: Optional[int] = None, categories: str 
     params = {
         "q": query,
         "format": "json",
-        "language": "en",
+        "language": _search_language(query),
         "safesearch": _safesearch_for("searxng"),
     }
     q_lc = query.lower()
@@ -203,7 +223,7 @@ def searxng_search_api(query: str, count: Optional[int] = None, categories: str 
             fallback = {
                 "q": query,
                 "format": "json",
-                "language": "en",
+                "language": params["language"],
                 "categories": "general",
                 "safesearch": _safesearch_for("searxng"),
             }
