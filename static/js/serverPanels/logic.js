@@ -5,6 +5,7 @@ export function prettyCmd(cmdline, fallback = '') {
   const m = /^\s*(?:"([^"]+)"|(\S+))\s*([\s\S]*)$/.exec(cmdline || '');
   if (!m) return fallback;
   const exe = (m[1] || m[2]).split(/[\\/]/).pop().replace(/\.exe$/i, '');
-  const args = m[3].replace(/"([^"\s]*[\\/][^"\s]*)"|(\S*[\\/]\S+)/g, (path) => path.replace(/"/g, '').split(/[\\/]/).pop());
+  // Only real paths (drive letter or ./ prefix): a backslash inside `python -c "...\n..."` is not a folder.
+  const args = m[3].replace(/"(?:[A-Za-z]:|\.{1,2})[\\/][^"]*"|(?:[A-Za-z]:|\.{1,2})[\\/]\S*/g, (path) => path.replace(/"/g, '').split(/[\\/]/).pop());
   return `${exe} ${args}`.trim();
 }

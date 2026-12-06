@@ -10,6 +10,7 @@ test('prettyCmd shortens the exe and path arguments to their names', () => {
   );
   assert.equal(prettyCmd('C:\\py\\python.exe -m torch.distributed.run train.py'), 'python -m torch.distributed.run train.py');
   assert.equal(prettyCmd('"C:\\Program Files\\LM Studio\\LM Studio.exe" --server'), 'LM Studio --server');
+  assert.equal(prettyCmd('python.exe .\\runs\\train.py -c "a\\nb"'), 'python train.py -c "a\\nb"');
 });
 
 test('prettyCmd falls back when Windows gave no command line', () => {
