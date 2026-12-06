@@ -3,14 +3,15 @@
  *
  *  - "Kopia frrr.pl": the weekly backup of frrr.pl to the GPU PC (state, live log,
  *    history, manual start). The run itself lives in ~/server-ops on the host.
- *  - "PC z RTX": power (plug, watts, SSH, LM Studio), GPU load and VRAM, what the PC
- *    is doing right now (report-queue job, backup, GPU processes) and power buttons.
+ *  - "PC z RTX": power (plug, watts, SSH, LM Studio), GPU load and VRAM, what the graphics
+ *    card is busy with (each compute process with its command line, e.g. a training run) and power buttons.
  *
  * Both windows poll while open; nothing runs in the background when they are closed.
  */
 
 import uiModule from './ui.js';
 import { makeWindowDraggable } from './windowDrag.js';
+import { prettyCmd } from './serverPanels/logic.js';
 
 const API = `${window.location.origin}/api/server-panels`;
 const esc = uiModule.esc;
@@ -20,7 +21,6 @@ export const FRRR_ICON_PATHS = '<rect width="20" height="5" x="2" y="3" rx="1"/>
 export const PC_ICON_PATHS = '<rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2"/><path d="M15 20v2"/><path d="M2 15h2"/><path d="M2 9h2"/><path d="M20 15h2"/><path d="M20 9h2"/><path d="M9 2v2"/><path d="M9 20v2"/>';
 
 const RUN_STATES = { OK: ['ok', 'Udana'], BLAD: ['err', 'Błąd'], trwa: ['run', 'W toku'], przerwany: ['err', 'Przerwana'] };
-const JOB_STATES = { running: ['run', 'W toku'], queued: ['idle', 'W kolejce'], done: ['ok', 'Gotowe'], error: ['err', 'Błąd'] };
 
 // ---- Formatting ----
 
@@ -216,26 +216,12 @@ const frrrPanel = makePanel({
 
 // ---- PC z RTX ----
 
-function jobRow(j) {
-  const when = j.state === 'running' ? `od ${fmtTime(j.started)} (${duration(j.started)})`
-    : j.state === 'queued' ? `w kolejce od ${fmtTime(j.queued)}`
-    : fmt(j.started || j.created);
-  return `<div class="srv-row">
-    <span class="srv-row-main">${esc(j.title || j.id)}</span>
-    <span class="srv-row-dim">${esc(when)}</span>
-    ${badge(JOB_STATES[j.state] || ['idle', j.state])}
-    ${j.error ? `<span class="srv-row-note" title="${esc(j.error)}">${esc(j.error)}</span>` : ''}
-  </div>`;
-}
-
-export function nowDoing(data) {
+export function gpuWork(data) {
   const items = [];
-  for (const j of data.queue?.running || []) {
-    items.push({ title: `Sprawozdanie: ${j.title || j.id}`, hint: `od ${fmtTime(j.started)} (${duration(j.started)})` });
-  }
-  if (data.backup_running) items.push({ title: 'Kopia frrr.pl', hint: 'pobieranie archiwum z OVH' });
+  if (data.backup_running) items.push({ title: 'Kopia frrr.pl', hint: 'pobieranie archiwum z OVH', full: '' });
   for (const p of data.gpu?.processes || []) {
-    items.push({ title: p.name, hint: `GPU${p.mem != null ? ` · ${Math.round(p.mem)} MB VRAM` : ''} · PID ${p.pid}` });
+    const hint = [p.started ? `od ${fmtTime(p.started)} (${duration(p.started)})` : '', p.mem != null ? `${(p.mem / 1024).toFixed(1)} GB VRAM` : '', `PID ${p.pid}`];
+    items.push({ title: prettyCmd(p.cmdline, p.name), hint: hint.filter(Boolean).join(' · '), full: p.cmdline || p.name });
   }
   return items;
 }
@@ -263,16 +249,10 @@ export function renderPc(root, data, error, busy) {
   $('[data-srv-action="off"]').disabled = busy || switching || !up;
   $('[data-srv-action="hold"]').disabled = busy || !up;
 
-  const doing = nowDoing(data);
-  $('.srv-now').innerHTML = doing.length
-    ? doing.map((d) => `<div class="srv-row"><span class="srv-dot"></span><span class="srv-row-main">${esc(d.title)}</span><span class="srv-row-dim">${esc(d.hint)}</span></div>`).join('')
-    : `<div class="srv-empty">${up ? 'Nic nie liczy — PC jest bezczynny.' : 'PC jest wyłączony.'}</div>`;
-
-  const q = data.queue || {};
-  $('.srv-queue').innerHTML = q.error ? errorBox(q.error)
-    : (q.queued || []).length ? q.queued.map(jobRow).join('') : '<div class="srv-empty">Kolejka sprawozdań jest pusta.</div>';
-  $('.srv-recent').innerHTML = q.error ? ''
-    : (q.recent || []).length ? q.recent.map(jobRow).join('') : '<div class="srv-empty">Brak zakończonych zadań.</div>';
+  const work = gpuWork(data);
+  $('.srv-now').innerHTML = work.length
+    ? work.map((w) => `<div class="srv-row srv-proc" title="${esc(w.full)}"><span class="srv-dot"></span><span class="srv-proc-cmd">${esc(w.title)}</span><span class="srv-row-note">${esc(w.hint)}</span></div>`).join('')
+    : `<div class="srv-empty">${!up ? 'PC jest wyłączony.' : data.gpu?.error ? esc(data.gpu.error) : 'Karta jest wolna — nic na niej nie liczy.'}</div>`;
 }
 
 const pcPanel = makePanel({
@@ -289,12 +269,8 @@ const pcPanel = makePanel({
       <button class="srv-btn srv-danger" data-srv-action="off" disabled>Wyłącz</button>
       <span class="srv-power-note"></span>
     </div>
-    <div class="srv-section"><span>Teraz na PC</span></div>
-    <div class="srv-now"></div>
-    <div class="srv-section"><span>Kolejka sprawozdań</span></div>
-    <div class="srv-queue"></div>
-    <div class="srv-section"><span>Ostatnie zadania</span></div>
-    <div class="srv-recent"></div>`,
+    <div class="srv-section"><span>Na karcie graficznej</span><span>procesy liczące na GPU</span></div>
+    <div class="srv-now"></div>`,
   render: renderPc,
   onAction: async (action, act) => {
     if (action === 'on') act(() => api('/pc/on', { method: 'POST' }));
