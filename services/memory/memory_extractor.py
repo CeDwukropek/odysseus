@@ -13,6 +13,7 @@ rewrite vague entries, and remove junk.
 import hashlib
 import json
 import logging
+import time
 import os
 import re
 from typing import Optional
@@ -71,24 +72,63 @@ def _save_tidy_state(memory_manager, owner: Optional[str], fingerprint: str) -> 
         logger.warning(f"Could not persist tidy fingerprint: {e}")
 
 EXTRACT_SYSTEM_PROMPT = (
-    "You are a memory extraction assistant. Analyze the conversation and extract ONLY "
-    "durable personal facts about the user that would be useful across many future conversations.\n\n"
-    "Good examples: name, job title, city, family members, long-term projects, strong preferences.\n"
-    "Bad examples: what they asked about today, temporary moods, generic statements, "
-    "things the assistant said, one-off tasks, opinions on the current topic.\n\n"
+    "You maintain a long-term memory about the user for their personal assistant. Read the "
+    "conversation and the user's RELATED MEMORIES (each has a ref such as m1) and decide what "
+    "the assistant should remember for future conversations.\n\n"
+    "Worth remembering (durable, useful again later):\n"
+    "- identity, contacts, where they live\n"
+    "- studies: field, semester, courses, exams and deadlines that are still ahead\n"
+    "- projects: what they are, current status, tools, decisions taken\n"
+    "- setup: hardware, software and services the user runs\n"
+    "- preferences: how they want answers, tools and habits\n"
+    "- goals\n"
+    "NOT worth remembering: small talk, connection tests, what the assistant said or did, "
+    "one-off questions with no lasting relevance, secrets (passwords, keys, tokens).\n\n"
+    "Return a JSON array of operations:\n"
+    '- {"op": "ADD", "text": "...", "category": "..."} for a new fact\n'
+    '- {"op": "UPDATE", "ref": "m2", "text": "...", "category": "..."} when a related memory is '
+    "outdated or incomplete; text is the full corrected fact that replaces it\n"
+    '- {"op": "DELETE", "ref": "m3"} when the user said a related memory is no longer true '
+    "and nothing replaces it\n\n"
     "Rules:\n"
-    "- MAX 2 facts per conversation — only the most important\n"
-    "- Only extract facts the USER stated or clearly implied\n"
-    "- Each fact must be a single short sentence (under 15 words)\n"
-    "- If a fact is similar to something likely already known, skip it\n"
-    "- If nothing durable was revealed, return []\n\n"
-    "Return a JSON array of objects with 'text' and 'category' fields.\n"
-    "Categories: 'identity', 'preference', 'fact', 'contact', 'project', 'goal'\n\n"
+    "- Only facts the USER stated or clearly implied\n"
+    "- Never ADD a fact a related memory already says; UPDATE it if it changed\n"
+    "- At most 5 operations\n"
+    "- Each text is one short sentence in Polish, in the third person (\"Użytkownik ...\")\n"
+    "- If nothing is worth remembering, return []\n\n"
+    "Categories: identity, contact, study, project, setup, preference, goal, fact.\n"
     "Return ONLY valid JSON, no markdown fences."
 )
 
 # How many recent messages to include for extraction
 CONTEXT_WINDOW = 6
+MAX_WINDOW = 12  # messages since the last extraction, capped
+MIN_USER_CHARS = 40  # "Czy żyjesz?" alone is not worth an LLM call
+RELATED_K = 8  # existing memories shown to the model so it can UPDATE instead of duplicating
+
+
+def _content_text(content) -> str:
+    if isinstance(content, list):
+        return " ".join(b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text")
+    return content if isinstance(content, str) else ""
+
+
+def extraction_window(history, cursor: int) -> int:
+    """How many trailing messages to analyze now (0 = skip).
+
+    Runs after every exchange instead of every 4th message, but only over what is new since the
+    last extraction, and only when the user actually said something (short pings are skipped).
+    """
+    history = list(history or [])
+    cursor = cursor if 0 <= cursor <= len(history) else 0
+    new = history[cursor:]
+    if len(new) < 2:
+        return 0
+    user_chars = sum(len(_content_text(m.get("content")).strip()) for m in new
+                     if isinstance(m, dict) and m.get("role") == "user")
+    if user_chars < MIN_USER_CHARS:
+        return 0
+    return min(len(new), MAX_WINDOW)
 
 AUDIT_SYSTEM_PROMPT = (
     "You are a memory database curator. Be CONSERVATIVE: remove only TRUE "
@@ -282,8 +322,12 @@ async def extract_and_store(
     endpoint_url: str,
     model: str,
     headers: Optional[dict] = None,
+    window: Optional[int] = None,
 ):
     """Extract facts from recent conversation and store them.
+
+    ``window`` = how many trailing messages to analyze (see extraction_window);
+    None keeps the old fixed CONTEXT_WINDOW.
 
     Designed to run as a background task (asyncio.create_task).
     Errors are logged, never raised.
@@ -297,7 +341,8 @@ async def extract_and_store(
 
         # Get last N messages from session
         messages = session.get_context_messages()
-        recent = messages[-CONTEXT_WINDOW:] if len(messages) > CONTEXT_WINDOW else messages
+        n = window or CONTEXT_WINDOW
+        recent = messages[-n:] if len(messages) > n else messages
 
         if len(recent) < 2:
             return  # Need at least a user message and assistant response
@@ -344,11 +389,40 @@ async def extract_and_store(
             return f"{m.get('role', '?')}: {c}"
 
         transcript = "\n\n".join(_flatten_msg(m) for m in stripped_recent)
+        _owner = getattr(session, 'owner', None)
+
+        # Strict load: this is a read-modify-write. Degrading to [] here would
+        # save only the newly extracted facts and drop the entire store.
+        try:
+            existing = memory_manager.load_all_for_update()
+        except MemoryStoreUnreadable as e:
+            logger.error("Skipping auto memory extraction, store unreadable: %s", e)
+            return
+
+        def _mine(e):
+            return isinstance(e, dict) and (not _owner or e.get("owner") in (_owner, None))
+
+        # Related memories go into the prompt under short refs (m1, m2...) so the
+        # model can UPDATE/DELETE them; real ids never reach the model.
+        related = {}
+        if memory_vector and memory_vector.healthy:
+            try:
+                by_id = {e.get("id"): e for e in existing if _mine(e)}
+                user_text = "\n".join(_flatten_msg(m) for m in stripped_recent if m.get("role") == "user")
+                for hit in memory_vector.search(user_text or transcript, k=RELATED_K):
+                    entry = by_id.get(hit.get("memory_id"))
+                    if entry is not None and entry not in related.values():
+                        related[f"m{len(related) + 1}"] = entry
+            except Exception as e:
+                logger.warning(f"Related-memory lookup failed, extracting without it: {e}")
+        related_block = "\n".join(f"{ref}: {e.get('text', '')}" for ref, e in related.items()) or "(none)"
+
         extraction_messages = [
             {"role": "system", "content": EXTRACT_SYSTEM_PROMPT},
             {"role": "user", "content": (
-                "Conversation to analyze:\n\n" + transcript
-                + "\n\nReturn the JSON array of durable facts now (or [] if none)."
+                "RELATED MEMORIES:\n" + related_block
+                + "\n\nConversation to analyze:\n\n" + transcript
+                + "\n\nReturn the JSON array of operations now (or [] if nothing is worth remembering)."
             )},
         ]
 
@@ -373,6 +447,8 @@ async def extract_and_store(
             # ```json fence, and leading/trailing commentary). See
             # _parse_extraction_json — returns [] rather than raising.
             facts = _parse_extraction_json(raw)
+            if not facts and (raw or "").strip() not in ("", "[]"):
+                logger.warning("Memory extraction: model gave no usable JSON: %r", (raw or "")[:200])
         except Exception as e:
             logger.warning(f"LLM memory extraction failed; using fallback candidates if available: {e}")
 
@@ -386,26 +462,46 @@ async def extract_and_store(
             logger.info("Auto memory extraction ran: 0 candidates")
             return
 
-        # Get owner from session
-        _owner = getattr(session, 'owner', None)
-
-        # Strict load: this is a read-modify-write. Degrading to [] here would
-        # save only the newly extracted facts and drop the entire store.
-        try:
-            existing = memory_manager.load_all_for_update()
-        except MemoryStoreUnreadable as e:
-            logger.error("Skipping auto memory extraction, store unreadable: %s", e)
-            return
-        added = 0
+        added = updated = deleted = 0
 
         for fact in facts:
             if isinstance(fact, str):
                 fact_text = fact
                 category = "fact"
+                op = "ADD"
             elif isinstance(fact, dict):
-                fact_text = fact.get("text", "").strip()
+                fact_text = str(fact.get("text") or "").strip()
                 category = fact.get("category", "fact")
+                op = str(fact.get("op") or "ADD").upper()
             else:
+                continue
+
+            target = related.get(str(fact.get("ref") or "")) if isinstance(fact, dict) else None
+            if op == "UPDATE" and target is not None and len(fact_text) >= 5:
+                if fact_text != target.get("text"):
+                    target["text"] = fact_text
+                    target["category"] = category or target.get("category", "fact")
+                    target["timestamp"] = int(time.time())
+                    if memory_vector and memory_vector.healthy:
+                        try:
+                            memory_vector.remove(target["id"])
+                            memory_vector.add(target["id"], fact_text)
+                        except Exception as e:
+                            logger.warning(f"Memory vector update failed for {target['id']}: {e}")
+                    updated += 1
+                continue
+            if op == "DELETE":
+                # Only facts the extractor wrote itself; what the user or the agent saved on purpose stays.
+                if target is not None and target.get("source") == "auto":
+                    existing.remove(target)
+                    if memory_vector and memory_vector.healthy:
+                        try:
+                            memory_vector.remove(target["id"])
+                        except Exception as e:
+                            logger.warning(f"Memory vector remove failed for {target['id']}: {e}")
+                    deleted += 1
+                continue
+            if op not in ("ADD", "UPDATE"):  # UPDATE of an unknown ref falls back to ADD
                 continue
 
             if not fact_text or len(fact_text) < 5:
@@ -467,8 +563,10 @@ async def extract_and_store(
 
             added += 1
 
-        if added > 0:
+        if added or updated or deleted:
             memory_manager.save(existing)
+            if updated or deleted:
+                logger.info(f"Auto memory: {updated} updated, {deleted} deleted")
             try:
                 from src.event_bus import fire_event
                 for _ in range(added):
@@ -477,6 +575,7 @@ async def extract_and_store(
                 logger.debug("memory_added event dispatch failed", exc_info=True)
             logger.info(f"Auto-extracted {added} memories from session")
 
+        if added > 0:
             global _extractions_since_audit
             _extractions_since_audit += added
             if _extractions_since_audit >= AUDIT_INTERVAL:
@@ -485,7 +584,7 @@ async def extract_and_store(
                 await audit_memories(
                     memory_manager, memory_vector, endpoint_url, model, headers, owner=_owner
                 )
-        else:
+        elif not (updated or deleted):
             logger.info("Auto memory extraction ran: 0 added")
 
     except Exception as e:

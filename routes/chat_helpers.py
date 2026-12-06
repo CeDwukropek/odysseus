@@ -1189,18 +1189,20 @@ def run_post_response_tasks(
     """
     _extraction_jobs: list = []
 
-    # Memory extraction — only every 4th message pair to avoid excess LLM calls
-    _msg_count = len(sess.history) if hasattr(sess, 'history') else 0
-    _should_extract = (_msg_count >= 4) and (_msg_count % 4 == 0)
-    if allow_background_extraction and not incognito and not compare_mode and _should_extract and uprefs.get("auto_memory", True):
-        from services.memory.memory_extractor import extract_and_store
+    # Memory extraction — after each exchange, over the messages new since the last
+    # run (cursor kept on the session object), skipped when the user said little.
+    from services.memory.memory_extractor import extract_and_store, extraction_window
+    _history = list(sess.history) if hasattr(sess, 'history') else []
+    _window = extraction_window(_history, getattr(sess, "_memory_cursor", 0))
+    if allow_background_extraction and not incognito and not compare_mode and _window and uprefs.get("auto_memory", True):
+        sess._memory_cursor = len(_history)
         from src.task_endpoint import resolve_task_endpoint
         t_url, t_model, t_headers = resolve_task_endpoint(
             sess.endpoint_url, sess.model, sess.headers, owner=owner,
         )
         _extraction_jobs.append(("memory", extract_and_store(
             sess, memory_manager, memory_vector,
-            t_url, t_model, t_headers,
+            t_url, t_model, t_headers, window=_window,
         )))
 
     # Skill extraction from complex agent runs. Only when the user actually
