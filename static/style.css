@@ -5621,6 +5621,8 @@ body.bg-pattern-sparkles {
       #calendar-modal,
       #gallery-modal,
       #tasks-modal,
+      #frrr-modal,
+      #pc-modal,
       #buses-modal,
       #memory-modal,
       #doclib-modal,
@@ -7367,6 +7369,8 @@ pre { background: var(--code-bg, var(--hl-bg, #282c34)) !important; }
          library) to the same top edge. */
       #cookbook-modal .modal-content,
       #tasks-modal .modal-content,
+      #frrr-modal .modal-content,
+      #pc-modal .modal-content,
       #buses-modal .modal-content,
       #calendar-modal .modal-content,
       #memory-modal .memory-modal-content,
@@ -7423,6 +7427,8 @@ pre { background: var(--code-bg, var(--hl-bg, #282c34)) !important; }
       #doclib-modal .modal-content,
       #gallery-modal .modal-content,
       #tasks-modal .modal-content,
+      #frrr-modal .modal-content,
+      #pc-modal .modal-content,
       #buses-modal .modal-content {
         /* vh-first as fallback for very old browsers, then dvh wins so
            the modal shrinks/grows with the mobile URL bar. Wrong order
@@ -7441,6 +7447,8 @@ pre { background: var(--code-bg, var(--hl-bg, #282c34)) !important; }
       #doclib-modal,
       #gallery-modal,
       #tasks-modal,
+      #frrr-modal,
+      #pc-modal,
       #buses-modal {
         padding-top: 0 !important;
         align-items: stretch !important;
@@ -7453,11 +7461,15 @@ pre { background: var(--code-bg, var(--hl-bg, #282c34)) !important; }
          tasks list inside it must scroll independently — otherwise the
          list crops at whatever pre-mobile height the desktop layout had. */
       #tasks-modal .modal-content,
+      #frrr-modal .modal-content,
+      #pc-modal .modal-content,
       #buses-modal .modal-content {
         display: flex !important;
         flex-direction: column !important;
       }
       #tasks-modal .modal-body,
+      #frrr-modal .modal-body,
+      #pc-modal .modal-body,
       #buses-modal .modal-body {
         flex: 1 1 auto !important;
         min-height: 0 !important;
@@ -41816,3 +41828,60 @@ body.settings-sidebar-resize-active {
   .buses-row-main { flex-wrap: wrap; gap: 4px 10px; }
   .buses-row-route { order: 3; flex-basis: 100%; }
 }
+
+/* ── Server panels (Kopia frrr.pl, PC z RTX) ── */
+.srv-modal-content {
+  max-width: 720px;
+  width: min(720px, 94vw);
+  background: var(--bg);
+  font-size: 13px;
+  display: flex;
+  flex-direction: column;
+}
+.srv-body { display: flex; flex-direction: column; gap: 10px; padding-top: 12px; }
+.srv-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.srv-tile { border: 1px solid var(--border); border-radius: 8px; background: var(--panel); padding: 10px 12px; min-width: 0; }
+.srv-label { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; opacity: .6; }
+.srv-value { font-size: 16px; font-weight: 600; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.srv-hint { font-size: 12px; opacity: .6; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.srv-badge {
+  display: inline-flex; align-items: center; gap: 6px; padding: 1px 9px; border-radius: 999px;
+  font-size: 12px; font-weight: 600; white-space: nowrap;
+  color: var(--fg); background: color-mix(in srgb, var(--fg) 10%, transparent);
+}
+.srv-badge::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.srv-ok { color: var(--green); background: color-mix(in srgb, var(--green) 14%, transparent); }
+.srv-err { color: var(--color-error, #e5484d); background: color-mix(in srgb, var(--color-error, #e5484d) 14%, transparent); }
+.srv-run { color: var(--warn, #f0ad4e); background: color-mix(in srgb, var(--warn, #f0ad4e) 16%, transparent); }
+.srv-run::before { animation: srv-pulse 1.2s infinite; }
+.srv-idle { opacity: .75; }
+@keyframes srv-pulse { 50% { opacity: .25; } }
+.srv-bar { height: 5px; border-radius: 3px; margin-top: 6px; background: color-mix(in srgb, var(--fg) 10%, transparent); overflow: hidden; }
+.srv-bar > div { height: 100%; background: var(--red); transition: width .4s; }
+.srv-bar.srv-hot > div { background: var(--warn, #f0ad4e); }
+.srv-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.srv-btn {
+  background: none; border: 1px solid var(--border); border-radius: 6px; color: var(--fg);
+  font: inherit; font-weight: 600; padding: 6px 14px; cursor: pointer;
+}
+.srv-btn:hover:not(:disabled) { border-color: var(--red); }
+.srv-btn:disabled { opacity: .4; cursor: not-allowed; }
+.srv-primary { color: var(--red); border-color: color-mix(in srgb, var(--red) 50%, transparent); background: color-mix(in srgb, var(--red) 10%, transparent); }
+.srv-danger:hover:not(:disabled) { border-color: var(--color-error, #e5484d); color: var(--color-error, #e5484d); }
+.srv-power-note { font-size: 12px; opacity: .6; }
+.srv-section { display: flex; justify-content: space-between; align-items: baseline; font-weight: 600; margin-top: 6px; }
+.srv-section span + span { font-weight: 400; font-size: 12px; opacity: .55; }
+.srv-log {
+  margin: 0; padding: 10px 12px; max-height: 260px; overflow: auto; border-radius: 8px;
+  border: 1px solid var(--border); background: color-mix(in srgb, var(--panel) 60%, #000);
+  font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-word;
+}
+.srv-history, .srv-now, .srv-queue, .srv-recent { border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
+.srv-row { display: flex; align-items: center; gap: 10px; padding: 8px 12px; flex-wrap: wrap; }
+.srv-row + .srv-row { border-top: 1px solid var(--border); }
+.srv-row-main { font-weight: 500; }
+.srv-row-dim { opacity: .6; font-variant-numeric: tabular-nums; margin-right: auto; }
+.srv-row-note { flex-basis: 100%; opacity: .65; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.srv-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn, #f0ad4e); animation: srv-pulse 1.2s infinite; }
+.srv-empty { padding: 12px; text-align: center; opacity: .6; }
+.srv-error { padding: 10px 12px; border-radius: 8px; color: var(--color-error, #e5484d); background: color-mix(in srgb, var(--color-error, #e5484d) 10%, transparent); }

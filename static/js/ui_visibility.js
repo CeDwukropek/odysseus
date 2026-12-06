@@ -19,6 +19,8 @@ export const UI_VIS_MAP = {
   'tools-section':       '#tools-section',
   // Per-tool entries pair the sidebar button with its rail launcher.
   'tool-buses':          '#tool-buses-btn, #rail-buses',
+  'tool-frrr':           '#tool-frrr-btn, #rail-frrr',
+  'tool-pc':             '#tool-pc-btn, #rail-pc',
   'tool-calendar':       '#tool-calendar-btn, #rail-calendar',
   'tool-compare':        '#tool-compare-btn, #rail-compare',
   'tool-cookbook':       '#tool-cookbook-btn, #rail-cookbook',

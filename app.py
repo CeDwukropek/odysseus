@@ -832,6 +832,10 @@ app.include_router(setup_prefs_routes())
 from routes.bus_routes import setup_bus_routes
 app.include_router(setup_bus_routes())
 
+# Server panels: frrr.pl backup and the GPU PC (power, GPU load, report queue)
+from routes.server_panels_routes import setup_server_panels_routes
+app.include_router(setup_server_panels_routes())
+
 # Backup (export/import user data)
 from routes.backup_routes import setup_backup_routes
 app.include_router(setup_backup_routes(memory_manager, preset_manager, skills_manager))
@@ -952,6 +956,14 @@ async def serve_library(request: Request):
 
 @app.get("/buses")
 async def serve_buses(request: Request):
+    return await serve_index(request)
+
+@app.get("/frrr")
+async def serve_frrr_backup(request: Request):
+    return await serve_index(request)
+
+@app.get("/pc")
+async def serve_pc(request: Request):
     return await serve_index(request)
 
 @app.get("/backgrounds")
