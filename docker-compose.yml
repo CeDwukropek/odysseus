@@ -46,6 +46,8 @@ services:
       - HF_TOKEN=${HF_TOKEN:-}
       - HUGGING_FACE_HUB_TOKEN=${HUGGING_FACE_HUB_TOKEN:-}
       - SEARXNG_INSTANCE=http://searxng:8080
+      # Engines for general web search; check with a per-engine query when results degrade.
+      - SEARXNG_GENERAL_ENGINES=${SEARXNG_GENERAL_ENGINES:-google cse,yahoo}
       - CHROMADB_HOST=chromadb
       - CHROMADB_PORT=8000
       - DATABASE_URL=${DATABASE_URL:-sqlite:///./data/app.db}
@@ -130,7 +132,9 @@ services:
     # tag blocks the whole app from starting. 2026.6.2 crashes on boot with
     # `KeyError: 'default_doi_resolver'`, failing the healthcheck (issue #1414).
     # Bump this deliberately after verifying a newer tag boots clean.
-    image: docker.io/searxng/searxng:2026.5.31-7159b8aed
+    # 2026.12.6 verified 2026-12-07: boots healthy; general engines that answer from this host:
+    # google cse, yahoo (see SEARXNG_GENERAL_ENGINES). Wikipedia/Wikidata now need general.contact_url.
+    image: docker.io/searxng/searxng:2026.12.6-410179429
     entrypoint:
       - /bin/sh
       - -c

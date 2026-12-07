@@ -149,7 +149,7 @@ _NEWS_HINTS = ("news", "nyheter", "headlines", "breaking", "latest", "today", "i
 # routinely rate-limited / CAPTCHA-blocked on this instance and return nothing.
 # Pin engines that actually respond so non-news queries get results without any
 # third-party API fallback. Override via SEARXNG_GENERAL_ENGINES.
-_GENERAL_ENGINES = os.environ.get("SEARXNG_GENERAL_ENGINES", "bing,mojeek,presearch")
+_GENERAL_ENGINES = os.environ.get("SEARXNG_GENERAL_ENGINES", "google cse,yahoo")
 
 
 def searxng_search_api(query: str, count: Optional[int] = None, categories: str = "general",
