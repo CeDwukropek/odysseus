@@ -5622,6 +5622,7 @@ body.bg-pattern-sparkles {
       #gallery-modal,
       #tasks-modal,
       #frrr-modal,
+      #vault-modal,
       #pc-modal,
       #buses-modal,
       #memory-modal,
@@ -7370,6 +7371,7 @@ pre { background: var(--code-bg, var(--hl-bg, #282c34)) !important; }
       #cookbook-modal .modal-content,
       #tasks-modal .modal-content,
       #frrr-modal .modal-content,
+      #vault-modal .modal-content,
       #pc-modal .modal-content,
       #buses-modal .modal-content,
       #calendar-modal .modal-content,
@@ -7428,6 +7430,7 @@ pre { background: var(--code-bg, var(--hl-bg, #282c34)) !important; }
       #gallery-modal .modal-content,
       #tasks-modal .modal-content,
       #frrr-modal .modal-content,
+      #vault-modal .modal-content,
       #pc-modal .modal-content,
       #buses-modal .modal-content {
         /* vh-first as fallback for very old browsers, then dvh wins so
@@ -7448,6 +7451,7 @@ pre { background: var(--code-bg, var(--hl-bg, #282c34)) !important; }
       #gallery-modal,
       #tasks-modal,
       #frrr-modal,
+      #vault-modal,
       #pc-modal,
       #buses-modal {
         padding-top: 0 !important;
@@ -7462,6 +7466,7 @@ pre { background: var(--code-bg, var(--hl-bg, #282c34)) !important; }
          list crops at whatever pre-mobile height the desktop layout had. */
       #tasks-modal .modal-content,
       #frrr-modal .modal-content,
+      #vault-modal .modal-content,
       #pc-modal .modal-content,
       #buses-modal .modal-content {
         display: flex !important;
@@ -7469,6 +7474,7 @@ pre { background: var(--code-bg, var(--hl-bg, #282c34)) !important; }
       }
       #tasks-modal .modal-body,
       #frrr-modal .modal-body,
+      #vault-modal .modal-body,
       #pc-modal .modal-body,
       #buses-modal .modal-body {
         flex: 1 1 auto !important;
@@ -41887,3 +41893,11 @@ body.settings-sidebar-resize-active {
 .srv-error { padding: 10px 12px; border-radius: 8px; color: var(--color-error, #e5484d); background: color-mix(in srgb, var(--color-error, #e5484d) 10%, transparent); }
 .srv-proc-cmd { font: 12.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .srv-proc .srv-row-note { padding-left: 18px; }
+.srv-pending, .srv-done { display: flex; flex-direction: column; gap: 8px; }
+.srv-plan { border: 1px solid var(--border); border-radius: 8px; background: var(--panel); padding-bottom: 8px; }
+.srv-plan .srv-actions { padding: 0 12px; }
+.srv-moves { padding: 0 12px 8px; display: flex; flex-direction: column; gap: 3px; font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.srv-move { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
+.srv-move-from { opacity: .6; }
+.srv-move-arrow { color: var(--red); }
+.srv-err-text { color: var(--color-error, #e5484d); opacity: 1; }

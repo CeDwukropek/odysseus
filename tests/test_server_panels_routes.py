@@ -119,3 +119,21 @@ def test_every_route_is_admin_only(monkeypatch, method, path):
     client, calls = make_client(monkeypatch, upstream, admin=False)
     assert getattr(client, method)("/api/server-panels" + path).status_code == 403
     assert calls == []
+
+
+def test_vault_plans_are_listed_and_only_a_person_decides(monkeypatch, tmp_path):
+    from src import vault
+    root, plans = tmp_path / "v", tmp_path / "plans"
+    (root / "Inbox").mkdir(parents=True)
+    (root / "Inbox" / "a.md").write_text("x")
+    monkeypatch.setattr(vault, "VAULT_ROOT", str(root))
+    monkeypatch.setattr(vault, "_plans_dir", lambda: str(plans))
+    plan = vault.propose([{"from": "Inbox/a.md", "to": "Nauka/a.md"}], "test")
+    client, _ = make_client(monkeypatch, upstream)
+    assert client.get("/api/server-panels/vault").json()["plans"][0]["id"] == plan["id"]
+    assert client.post(f"/api/server-panels/vault/{plan['id']}/maybe").status_code == 404
+    r = client.post(f"/api/server-panels/vault/{plan['id']}/approve")
+    assert r.status_code == 200 and r.json()["status"] == "applied" and (root / "Nauka" / "a.md").exists()
+    assert client.post(f"/api/server-panels/vault/{plan['id']}/reject").status_code == 409  # already decided
+    denied, _ = make_client(monkeypatch, upstream, admin=False)
+    assert denied.get("/api/server-panels/vault").status_code == 403

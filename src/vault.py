@@ -1,0 +1,254 @@
+"""Obsidian vault access for the agent (MCP server) and the "Porządki w vaulcie" window.
+
+The agent reads, searches and writes notes directly (Syncthing keeps old versions in
+.stversions). Moving files is different: the agent can only *propose* a plan; it runs when
+the user approves it in the UI, the same way staged agent e-mails wait for the user.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import time
+import uuid
+
+VAULT_ROOT = os.getenv("OBSIDIAN_VAULT", "/app/obsidian/obsidian")
+SKIP_DIRS = {".obsidian", ".trash", ".stversions", ".stfolder", ".git"}
+TEXT_EXTS = {".md", ".txt", ".base", ".canvas", ".csv", ".json"}
+MAX_READ_CHARS = 30000
+MAX_TREE_ENTRIES = 400
+
+
+class VaultError(ValueError):
+    pass
+
+
+def _plans_dir() -> str:
+    from src.constants import DATA_DIR
+    return os.path.join(DATA_DIR, "vault_plans")
+
+
+def resolve(rel: str, root: str | None = None, *, must_exist: bool = False) -> str:
+    """Vault-relative path -> absolute path inside the vault. Refuses escapes and hidden folders."""
+    root = os.path.realpath(root or VAULT_ROOT)
+    rel = (rel or "").strip().replace("\\", "/").strip("/")
+    parts = [p for p in rel.split("/") if p not in ("", ".")]
+    if any(p == ".." or p.startswith(".") for p in parts):
+        raise VaultError(f"Niedozwolona ścieżka: {rel}")
+    path = os.path.realpath(os.path.join(root, *parts))
+    if path != root and not path.startswith(root + os.sep):
+        raise VaultError(f"Ścieżka poza vaultem: {rel}")
+    if must_exist and not os.path.exists(path):
+        raise VaultError(f"Nie ma takiego pliku ani folderu: {rel}")
+    return path
+
+
+def _rel(path: str, root: str) -> str:
+    return os.path.relpath(path, root).replace(os.sep, "/")
+
+
+def _walk(top: str):
+    for dirpath, dirs, files in os.walk(top):
+        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith("."))
+        yield dirpath, dirs, sorted(f for f in files if not f.startswith("."))
+
+
+def tree(rel: str = "", depth: int = 2, root: str | None = None) -> list[str]:
+    root = os.path.realpath(root or VAULT_ROOT)
+    top = resolve(rel, root, must_exist=True)
+    base_depth = top.count(os.sep)
+    out = []
+    for dirpath, dirs, files in _walk(top):
+        level = dirpath.count(os.sep) - base_depth
+        if level >= max(1, depth):
+            dirs[:] = []
+            continue
+        out += [_rel(os.path.join(dirpath, d), root) + "/" for d in dirs]
+        out += [_rel(os.path.join(dirpath, f), root) for f in files]
+        if len(out) >= MAX_TREE_ENTRIES:
+            return sorted(out)[:MAX_TREE_ENTRIES] + ["… (ucięte, zawęź ścieżkę)"]
+    return sorted(out)
+
+
+def read(rel: str, root: str | None = None) -> str:
+    path = resolve(rel, root, must_exist=True)
+    if os.path.isdir(path):
+        raise VaultError(f"To folder, nie plik: {rel}")
+    if os.path.splitext(path)[1].lower() not in TEXT_EXTS:
+        raise VaultError(f"To nie jest plik tekstowy: {rel}")
+    with open(path, encoding="utf-8", errors="replace") as f:
+        text = f.read(MAX_READ_CHARS + 1)
+    return text if len(text) <= MAX_READ_CHARS else text[:MAX_READ_CHARS] + "\n… (ucięte)"
+
+
+def write(rel: str, content: str, mode: str = "append", root: str | None = None) -> dict:
+    """mode: create (fails if it exists), append, overwrite."""
+    path = resolve(rel, root)
+    if os.path.splitext(path)[1].lower() != ".md":
+        raise VaultError("Agent zapisuje tylko notatki .md")
+    exists = os.path.exists(path)
+    if mode == "create" and exists:
+        raise VaultError(f"Plik już istnieje: {rel}")
+    if mode not in ("create", "append", "overwrite"):
+        raise VaultError(f"Nieznany tryb zapisu: {mode}")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    if mode == "append" and exists:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(("" if content.startswith("\n") else "\n") + content)
+    else:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(content)
+    return {"path": rel.strip("/"), "mode": mode, "created": not exists}
+
+
+def search(query: str, rel: str = "", limit: int = 30, root: str | None = None) -> list[dict]:
+    """Case-insensitive text search in notes; one hit per line."""
+    root = os.path.realpath(root or VAULT_ROOT)
+    q = (query or "").strip().lower()
+    if len(q) < 2:
+        raise VaultError("Podaj co najmniej 2 znaki do wyszukania")
+    hits = []
+    for dirpath, _, files in _walk(resolve(rel, root, must_exist=True)):
+        for name in files:
+            path = os.path.join(dirpath, name)
+            in_name = q in name.lower()
+            if not name.endswith(".md"):
+                if in_name:
+                    hits.append({"path": _rel(path, root), "line": 0, "text": "(nazwa pliku)"})
+                continue
+            try:
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    lines = f.readlines()
+            except OSError:
+                continue
+            if in_name:
+                hits.append({"path": _rel(path, root), "line": 0, "text": "(nazwa pliku)"})
+            for i, line in enumerate(lines, 1):
+                if q in line.lower():
+                    hits.append({"path": _rel(path, root), "line": i, "text": line.strip()[:200]})
+                    if len(hits) >= limit:
+                        return hits
+    return hits
+
+
+# ---- Move plans: the agent proposes, the user approves ----
+
+def _check_move(src_rel: str, dst_rel: str, root: str, taken: set[str]) -> tuple[str, str]:
+    src = resolve(src_rel, root, must_exist=True)
+    dst = resolve(dst_rel, root)
+    if src == os.path.realpath(root):
+        raise VaultError("Nie można przenieść całego vaulta")
+    if os.path.exists(dst) or dst in taken:
+        raise VaultError(f"Cel już istnieje: {dst_rel}")
+    if dst.startswith(src + os.sep):
+        raise VaultError(f"Nie można przenieść folderu do jego wnętrza: {src_rel} -> {dst_rel}")
+    return src, dst
+
+
+def propose(moves: list[dict], reason: str = "", root: str | None = None, plans_dir: str | None = None) -> dict:
+    root = os.path.realpath(root or VAULT_ROOT)
+    if not moves:
+        raise VaultError("Plan nie zawiera żadnych przenosin")
+    if len(moves) > 100:
+        raise VaultError("Za dużo przenosin w jednym planie (max 100)")
+    taken, clean = set(), []
+    for m in moves:
+        src_rel, dst_rel = str(m.get("from") or ""), str(m.get("to") or "")
+        _, dst = _check_move(src_rel, dst_rel, root, taken)
+        taken.add(dst)
+        clean.append({"from": src_rel.strip("/"), "to": dst_rel.strip("/")})
+    plan = {"id": uuid.uuid4().hex[:12], "created": int(time.time()), "reason": str(reason or "")[:500],
+            "moves": clean, "status": "pending"}
+    d = plans_dir or _plans_dir()
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, plan["id"] + ".json"), "w", encoding="utf-8") as f:
+        json.dump(plan, f, ensure_ascii=False, indent=1)
+    return plan
+
+
+def list_plans(plans_dir: str | None = None, limit: int = 20) -> list[dict]:
+    d = plans_dir or _plans_dir()
+    if not os.path.isdir(d):
+        return []
+    plans = []
+    for name in os.listdir(d):
+        try:
+            with open(os.path.join(d, name), encoding="utf-8") as f:
+                plans.append(json.load(f))
+        except (OSError, ValueError):
+            continue
+    plans.sort(key=lambda p: (p.get("status") != "pending", -p.get("created", 0)))
+    return plans[:limit]
+
+
+def _load_plan(plan_id: str, plans_dir: str | None) -> tuple[dict, str]:
+    if not re.fullmatch(r"[0-9a-f]{12}", plan_id or ""):
+        raise VaultError("Nieprawidłowy identyfikator planu")
+    path = os.path.join(plans_dir or _plans_dir(), plan_id + ".json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            plan = json.load(f)
+    except OSError:
+        raise VaultError("Nie ma takiego planu")
+    if plan.get("status") != "pending":
+        raise VaultError(f"Plan jest już {plan.get('status')}")
+    return plan, path
+
+
+def _save_plan(plan: dict, path: str) -> None:
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(plan, f, ensure_ascii=False, indent=1)
+
+
+def rewrite_links(text: str, old: str, new: str, is_dir: bool) -> str:
+    """Fix path-style wikilinks ([[Folder/Note]]) after a move. Name-only links need no change."""
+    old_t = old[:-3] if old.endswith(".md") and not is_dir else old
+    new_t = new[:-3] if new.endswith(".md") and not is_dir else new
+    tail = r"(?=/)" if is_dir else r"(?=[\]|#^])"
+    return re.sub(r"(\[\[)" + re.escape(old_t) + tail, lambda m: m.group(1) + new_t, text)
+
+
+def apply_plan(plan_id: str, root: str | None = None, plans_dir: str | None = None) -> dict:
+    root = os.path.realpath(root or VAULT_ROOT)
+    plan, path = _load_plan(plan_id, plans_dir)
+    results, done = [], []
+    for m in plan["moves"]:
+        try:
+            src, dst = _check_move(m["from"], m["to"], root, set())  # re-checked: the vault may have changed
+            is_dir = os.path.isdir(src)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.move(src, dst)
+            done.append((m["from"], m["to"], is_dir))
+            results.append({**m, "ok": True})
+        except (VaultError, OSError) as e:
+            results.append({**m, "ok": False, "error": str(e)})
+    fixed = 0
+    if done:
+        for dirpath, _, files in _walk(root):
+            for name in files:
+                if not name.endswith(".md"):
+                    continue
+                note = os.path.join(dirpath, name)
+                try:
+                    with open(note, encoding="utf-8") as f:
+                        text = f.read()
+                except (OSError, UnicodeDecodeError):
+                    continue
+                new_text = text
+                for old, new, is_dir in done:
+                    new_text = rewrite_links(new_text, old, new, is_dir)
+                if new_text != text:
+                    with open(note, "w", encoding="utf-8") as f:
+                        f.write(new_text)
+                    fixed += 1
+    plan.update(status="applied", applied=int(time.time()), results=results, links_fixed=fixed)
+    _save_plan(plan, path)
+    return plan
+
+
+def reject_plan(plan_id: str, plans_dir: str | None = None) -> dict:
+    plan, path = _load_plan(plan_id, plans_dir)
+    plan.update(status="rejected", rejected=int(time.time()))
+    _save_plan(plan, path)
+    return plan

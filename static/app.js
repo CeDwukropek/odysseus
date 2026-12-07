@@ -178,6 +178,7 @@ function initRailHoverLabels() {
     'rail-buses': 'Buses',
     'rail-frrr': 'Kopia',
     'rail-pc': 'PC',
+    'rail-vault': 'Vault',
     'rail-calendar': 'Calendar',
     'rail-compare': 'Compare',
     'rail-cookbook': 'Cookbook',
@@ -1094,6 +1095,7 @@ function initializeEventListeners() {
   for (const [btnId, modalId, isOpen, open, close] of [
     ['tool-frrr-btn', 'frrr-modal', serverPanels.isFrrrOpen, serverPanels.openFrrr, serverPanels.closeFrrr],
     ['tool-pc-btn', 'pc-modal', serverPanels.isPcOpen, serverPanels.openPc, serverPanels.closePc],
+    ['tool-vault-btn', 'vault-modal', serverPanels.isVaultOpen, serverPanels.openVault, serverPanels.closeVault],
   ]) {
     el(btnId)?.addEventListener('click', async () => {
       const Modals = await import('./js/modalManager.js');
@@ -1256,6 +1258,7 @@ function initializeEventListeners() {
     '/buses':    () => document.getElementById('tool-buses-btn')?.click(),
     '/frrr':     () => document.getElementById('tool-frrr-btn')?.click(),
     '/pc':       () => document.getElementById('tool-pc-btn')?.click(),
+    '/vault':    () => document.getElementById('tool-vault-btn')?.click(),
     '/library':  () => sessionModule && sessionModule.openLibrary && sessionModule.openLibrary(),
   };
   const _opener = _routeOpen[urlPath];
@@ -3780,6 +3783,7 @@ function startOdysseusApp() {
     'rail-buses':     'tool-buses-btn',
     'rail-frrr':      'tool-frrr-btn',
     'rail-pc':        'tool-pc-btn',
+    'rail-vault':     'tool-vault-btn',
     'rail-calendar':  'tool-calendar-btn',
     'rail-notes':     'tool-notes-btn',
     'rail-memory':    'tool-memory-btn',

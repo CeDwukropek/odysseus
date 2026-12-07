@@ -1,4 +1,5 @@
-"""Server panels: the weekly frrr.pl backup and the GPU PC (power, what the graphics card is busy with).
+"""Server panels: the weekly frrr.pl backup, the GPU PC (power, what the graphics card is busy with)
+and the vault move plans the agent proposed (they run only when approved here).
 
 Odysseus only relays: the backup service runs on the host (~/server-ops/ops/frrr-backup-api.py),
 pc-power is a container on the odysseus_default network. Every call is admin-only, because the buttons
@@ -14,6 +15,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from core.middleware import require_admin
+from src import vault
 
 TIMEOUT = httpx.Timeout(8.0, connect=3.0)
 
@@ -105,5 +107,21 @@ def setup_server_panels_routes(transport=None):
         if isinstance(result, dict) and result.get("status") == 409:
             raise HTTPException(status_code=409, detail="PC jest właśnie włączany albo wyłączany.")
         return _raise_on_error(result)
+
+    @router.get("/vault")
+    def vault_plans(request: Request):
+        require_admin(request)
+        return {"plans": vault.list_plans()}
+
+    @router.post("/vault/{plan_id}/{decision}")
+    def vault_decide(plan_id: str, decision: str, request: Request):
+        # The only way a proposed move runs: a person clicking in the window, never the agent.
+        require_admin(request)
+        if decision not in ("approve", "reject"):
+            raise HTTPException(status_code=404, detail="Nieznana decyzja.")
+        try:
+            return vault.apply_plan(plan_id) if decision == "approve" else vault.reject_plan(plan_id)
+        except vault.VaultError as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
 
     return router

@@ -1,0 +1,100 @@
+import json
+import os
+
+import pytest
+
+from src import vault
+
+
+@pytest.fixture
+def v(tmp_path):
+    root = tmp_path / "vault"
+    (root / "Inbox").mkdir(parents=True)
+    (root / "Uczelnia" / "Sem3" / "Metrologia").mkdir(parents=True)
+    (root / ".obsidian").mkdir()
+    (root / ".obsidian" / "app.json").write_text("{}")
+    (root / "Inbox" / "Wykład 3.md").write_text("# Wykład 3\nPomiar rezystancji mostkiem\n")
+    (root / "Uczelnia" / "Sem3" / "Metrologia" / "Metrologia.md").write_text(
+        "Notatki: [[Inbox/Wykład 3]] i [[Inbox/Wykład 3|w3]] oraz [[Wykład 3]] i [[Inbox/Wykład 30]]\n")
+    return str(root), str(tmp_path / "plans")
+
+
+def test_paths_cannot_escape_or_touch_hidden_folders(v):
+    root, _ = v
+    for bad in ("../etc/passwd", "Inbox/../../x", ".obsidian/app.json", "Uczelnia/.git/config"):
+        with pytest.raises(vault.VaultError):
+            vault.resolve(bad, root)
+    assert vault.resolve("/Inbox/", root) == os.path.join(root, "Inbox")
+
+
+def test_tree_hides_config_and_search_finds_text_and_names(v):
+    root, _ = v
+    entries = vault.tree("", 3, root)
+    assert "Inbox/Wykład 3.md" in entries and not any(".obsidian" in e for e in entries)
+    hits = vault.search("mostkiem", root=root)
+    assert hits == [{"path": "Inbox/Wykład 3.md", "line": 2, "text": "Pomiar rezystancji mostkiem"}]
+    assert vault.search("wykład 3", root=root)[0]["line"] == 0  # file name match
+
+
+def test_write_modes(v):
+    root, _ = v
+    vault.write("Uczelnia/Sem3/Nowy/Notatka.md", "A", "create", root)
+    with pytest.raises(vault.VaultError):
+        vault.write("Uczelnia/Sem3/Nowy/Notatka.md", "B", "create", root)
+    vault.write("Uczelnia/Sem3/Nowy/Notatka.md", "B", "append", root)
+    assert vault.read("Uczelnia/Sem3/Nowy/Notatka.md", root) == "A\nB"
+    vault.write("Uczelnia/Sem3/Nowy/Notatka.md", "C", "overwrite", root)
+    assert vault.read("Uczelnia/Sem3/Nowy/Notatka.md", root) == "C"
+    with pytest.raises(vault.VaultError):
+        vault.write("Dokumenty/skrypt.py", "x", "create", root)
+
+
+def test_propose_moves_nothing_and_validates(v):
+    root, plans = v
+    plan = vault.propose([{"from": "Inbox/Wykład 3.md", "to": "Uczelnia/Sem3/Metrologia/Wykład 3.md"}], "Wykład z metrologii", root, plans)
+    assert os.path.exists(os.path.join(root, "Inbox", "Wykład 3.md"))  # proposing moves nothing
+    assert vault.list_plans(plans)[0]["status"] == "pending" and plan["moves"][0]["from"] == "Inbox/Wykład 3.md"
+    with pytest.raises(vault.VaultError):  # destination exists
+        vault.propose([{"from": "Inbox/Wykład 3.md", "to": "Uczelnia/Sem3/Metrologia/Metrologia.md"}], "", root, plans)
+    with pytest.raises(vault.VaultError):  # two moves onto one target
+        vault.propose([{"from": "Inbox/Wykład 3.md", "to": "X.md"}, {"from": "Uczelnia", "to": "X.md"}], "", root, plans)
+    with pytest.raises(vault.VaultError):  # folder into itself
+        vault.propose([{"from": "Uczelnia", "to": "Uczelnia/Sub"}], "", root, plans)
+
+
+def test_apply_moves_and_fixes_path_links_only(v):
+    root, plans = v
+    plan = vault.propose([{"from": "Inbox/Wykład 3.md", "to": "Uczelnia/Sem3/Metrologia/Wykład 3.md"}], "r", root, plans)
+    done = vault.apply_plan(plan["id"], root, plans)
+    assert done["status"] == "applied" and done["results"][0]["ok"] and done["links_fixed"] == 1
+    assert os.path.exists(os.path.join(root, "Uczelnia", "Sem3", "Metrologia", "Wykład 3.md"))
+    note = vault.read("Uczelnia/Sem3/Metrologia/Metrologia.md", root)
+    assert "[[Uczelnia/Sem3/Metrologia/Wykład 3]]" in note and "[[Uczelnia/Sem3/Metrologia/Wykład 3|w3]]" in note
+    assert "[[Wykład 3]]" in note and "[[Inbox/Wykład 30]]" in note  # name links and other notes untouched
+    with pytest.raises(vault.VaultError):
+        vault.apply_plan(plan["id"], root, plans)  # only once
+
+
+def test_folder_move_rewrites_prefix_and_reject_keeps_files(v):
+    assert vault.rewrite_links("[[Inbox/Sub/A]] [[Inboxy/A]]", "Inbox", "Archiwum/Inbox", True) == "[[Archiwum/Inbox/Sub/A]] [[Inboxy/A]]"
+    root, plans = v
+    plan = vault.propose([{"from": "Inbox", "to": "Archiwum/Inbox"}], "r", root, plans)
+    assert vault.reject_plan(plan["id"], plans)["status"] == "rejected"
+    assert os.path.isdir(os.path.join(root, "Inbox"))
+    with pytest.raises(vault.VaultError):
+        vault.apply_plan(plan["id"], root, plans)
+
+
+def test_apply_skips_a_move_whose_target_appeared_meanwhile(v):
+    root, plans = v
+    plan = vault.propose([{"from": "Inbox/Wykład 3.md", "to": "Nowy.md"}], "r", root, plans)
+    open(os.path.join(root, "Nowy.md"), "w").close()
+    done = vault.apply_plan(plan["id"], root, plans)
+    assert not done["results"][0]["ok"] and os.path.exists(os.path.join(root, "Inbox", "Wykład 3.md"))
+
+
+def test_bad_plan_ids_are_rejected(v):
+    _, plans = v
+    for bad in ("../../etc", "zz", ""):
+        with pytest.raises(vault.VaultError):
+            vault.apply_plan(bad, plans_dir=plans)

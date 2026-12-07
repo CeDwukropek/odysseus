@@ -287,7 +287,60 @@ const pcPanel = makePanel({
   },
 });
 
+// ---- Porządki w vaulcie ----
+
+export const VAULT_ICON_PATHS = '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/><path d="m9 13 2 2 4-4"/>';
+const PLAN_STATES = { pending: ['run', 'Czeka'], applied: ['ok', 'Wykonany'], rejected: ['idle', 'Odrzucony'] };
+
+function planHtml(p) {
+  const moves = p.moves.map((m, i) => {
+    const r = (p.results || [])[i];
+    const fail = r && !r.ok ? `<span class="srv-row-note srv-err-text">${esc(r.error || 'błąd')}</span>` : '';
+    return `<div class="srv-move"><span class="srv-move-from">${esc(m.from)}</span><span class="srv-move-arrow">→</span><span>${esc(m.to)}</span>${fail}</div>`;
+  }).join('');
+  const buttons = p.status === 'pending'
+    ? `<div class="srv-actions"><button class="srv-btn srv-primary" data-srv-action="approve:${esc(p.id)}">Zatwierdź</button>
+       <button class="srv-btn srv-danger" data-srv-action="reject:${esc(p.id)}">Odrzuć</button></div>` : '';
+  const when = p.status === 'pending' ? fmt(p.created) : fmt(p.applied || p.rejected || p.created);
+  const fixed = p.links_fixed ? ` · poprawione linki w ${p.links_fixed} notatkach` : '';
+  return `<div class="srv-plan">
+    <div class="srv-row"><span class="srv-row-main">${esc(p.reason || 'Bez opisu')}</span><span class="srv-row-dim">${esc(when)} · ${p.moves.length} przenosin${esc(fixed)}</span>${badge(PLAN_STATES[p.status] || ['idle', p.status])}</div>
+    <div class="srv-moves">${moves}</div>${buttons}</div>`;
+}
+
+export function renderVault(root, data, error) {
+  const $ = (sel) => root.querySelector(sel);
+  if (error || !data) { $('.srv-pending').innerHTML = errorBox(error || 'Brak danych'); return; }
+  const pending = data.plans.filter((p) => p.status === 'pending');
+  const done = data.plans.filter((p) => p.status !== 'pending');
+  $('.srv-pending').innerHTML = pending.length ? pending.map(planHtml).join('')
+    : '<div class="srv-empty">Nic nie czeka. Poproś agenta np. „uporządkuj Inbox” — plan pojawi się tutaj.</div>';
+  $('.srv-done').innerHTML = done.length ? done.map(planHtml).join('') : '<div class="srv-empty">Brak wcześniejszych planów.</div>';
+}
+
+const vaultPanel = makePanel({
+  id: 'vault-modal',
+  title: 'Porządki w vaulcie',
+  icon: VAULT_ICON_PATHS,
+  path: '/vault',
+  pollMs: 10000,
+  skeleton: `
+    <div class="srv-section"><span>Do zatwierdzenia</span><span>agent tylko proponuje, przenosisz Ty</span></div>
+    <div class="srv-pending"><div class="srv-empty">Ładowanie…</div></div>
+    <div class="srv-section"><span>Historia</span></div>
+    <div class="srv-done"></div>`,
+  render: renderVault,
+  onAction: (action, act) => {
+    const [decision, id] = action.split(':');
+    if (decision === 'approve' && confirm('Przenieść pliki zgodnie z planem? Linki ze ścieżką zostaną poprawione.')) {
+      act(() => api(`/vault/${id}/approve`, { method: 'POST' }));
+    }
+    if (decision === 'reject') act(() => api(`/vault/${id}/reject`, { method: 'POST' }));
+  },
+});
+
 const serverPanels = {
+  openVault: vaultPanel.open, closeVault: vaultPanel.close, isVaultOpen: vaultPanel.isOpen,
   openFrrr: frrrPanel.open, closeFrrr: frrrPanel.close, isFrrrOpen: frrrPanel.isOpen,
   openPc: pcPanel.open, closePc: pcPanel.close, isPcOpen: pcPanel.isOpen,
 };

@@ -18,6 +18,10 @@ services:
       # mount so Odysseus can manage project/task Markdown without access to
       # the rest of Syncthing's configuration or state.
       - /srv/syncthing/notes:/app/obsidian:rw
+      # Vault folders as separate Personal docs sources (read-only; the agent writes through the
+      # obsidian-vault MCP server). Re-indexed nightly by scripts/reindex_personal_dirs.py.
+      - /srv/syncthing/notes/obsidian/Uczelnia:/app/data/personal_docs/Uczelnia:ro
+      - /srv/syncthing/notes/obsidian/Projekty:/app/data/personal_docs/Projekty:ro
       - ${APP_LOGS_DIR:-./logs}:/app/logs:z
       # Cookbook remote-server SSH identity. Odysseus can generate a key here;
       # add the shown public key to each remote server's authorized_keys.
