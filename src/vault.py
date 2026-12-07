@@ -212,6 +212,10 @@ def rewrite_links(text: str, old: str, new: str, is_dir: bool) -> str:
 def apply_plan(plan_id: str, root: str | None = None, plans_dir: str | None = None) -> dict:
     root = os.path.realpath(root or VAULT_ROOT)
     plan, path = _load_plan(plan_id, plans_dir)
+    # Saved before anything moves: if the plan file cannot be written, nothing is moved and the
+    # plan stays pending; it can never end up "pending" with its files already moved.
+    plan["status"] = "applying"
+    _save_plan(plan, path)
     results, done = [], []
     for m in plan["moves"]:
         try:
@@ -239,9 +243,12 @@ def apply_plan(plan_id: str, root: str | None = None, plans_dir: str | None = No
                 for old, new, is_dir in done:
                     new_text = rewrite_links(new_text, old, new, is_dir)
                 if new_text != text:
-                    with open(note, "w", encoding="utf-8") as f:
-                        f.write(new_text)
-                    fixed += 1
+                    try:
+                        with open(note, "w", encoding="utf-8") as f:
+                            f.write(new_text)
+                        fixed += 1
+                    except OSError:
+                        continue  # one read-only note must not leave the plan half-recorded
     plan.update(status="applied", applied=int(time.time()), results=results, links_fixed=fixed)
     _save_plan(plan, path)
     return plan

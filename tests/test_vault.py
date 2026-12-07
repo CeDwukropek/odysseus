@@ -98,3 +98,16 @@ def test_bad_plan_ids_are_rejected(v):
     for bad in ("../../etc", "zz", ""):
         with pytest.raises(vault.VaultError):
             vault.apply_plan(bad, plans_dir=plans)
+
+
+def test_unwritable_plan_moves_nothing(v, monkeypatch):
+    root, plans = v
+    plan = vault.propose([{"from": "Inbox/Wykład 3.md", "to": "Nowy.md"}], "r", root, plans)
+
+    def refuse(*a, **k):
+        raise PermissionError("read-only plan")
+
+    monkeypatch.setattr(vault, "_save_plan", refuse)
+    with pytest.raises(PermissionError):
+        vault.apply_plan(plan["id"], root, plans)
+    assert os.path.exists(os.path.join(root, "Inbox", "Wykład 3.md")) and not os.path.exists(os.path.join(root, "Nowy.md"))
