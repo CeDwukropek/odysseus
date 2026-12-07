@@ -147,6 +147,7 @@ class ToolIndex:
     """ChromaDB-backed tool index for RAG-based tool selection."""
 
     def __init__(self):
+        self._mcp_names: Set[str] = set()  # qualified MCP tool names from the last index_mcp_tools
         self._lanes = build_embedding_lanes(COLLECTION_NAME)
         if not self._lanes:
             raise RuntimeError("No embedding lanes available")
@@ -294,6 +295,7 @@ class ToolIndex:
             logger.warning("MCP tool indexing failed in all embedding lanes")
             return
         self._mcp_generation = gen
+        self._mcp_names = {m["tool_name"] for m in metadatas}
         logger.info(f"Indexed {len(docs)} MCP tools")
 
     def retrieve(self, query: str, k: int = 8) -> List[str]:
@@ -339,6 +341,10 @@ class ToolIndex:
         r"|\bat\s+\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)\b",  # at 7:30 am / at 7am
         re.I,
     )
+    # Obsidian vault requests (Polish word forms). "inbox" alone pulls in the whole e-mail toolset,
+    # so "uporządkuj Inbox w notatkach" needs the vault tools forced in the same way.
+    _VAULT_RE = re.compile(r"\b(notat\w*|obsidian\w*|vault\w*|vaulcie)\b")
+
     _WEB_RE = re.compile(
         r"https?://|www\.|\b(?:visit|open|fetch|check|read)\s+(?:this\s+)?(?:url|link|site|website|page)\b",
         re.I,
@@ -543,6 +549,8 @@ class ToolIndex:
         # prompts do not drag web schemas into the agent context.
         if self._WEB_RE.search(query):
             base.update({"web_search", "web_fetch"})
+        if self._VAULT_RE.search(ql):
+            base.update(n for n in getattr(self, "_mcp_names", ()) if re.search(r"__vault_\w+$", n))
         # Hard steering: when the query is a clear "save info about a specific
         # person" pattern (address paste + name, phone next to a name, etc.),
         # the model has been observed defaulting to manage_memory even with

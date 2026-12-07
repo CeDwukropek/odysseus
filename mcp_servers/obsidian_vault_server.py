@@ -37,20 +37,20 @@ def _path_prop(desc="Vault-relative path, e.g. 'Uczelnia/Sem3'"):
 async def list_tools() -> list[Tool]:
     return [
         Tool(name="vault_tree", annotations=_READ,
-             description="List folders and files of the user's Obsidian notes. " + LAYOUT,
+             description="Notatki Obsidian: pokaż foldery i pliki w notatkach. List folders and files of the user's Obsidian notes. " + LAYOUT,
              inputSchema={"type": "object", "additionalProperties": False, "properties": {
                  "path": _path_prop("Folder to list, '' = vault root"),
                  "depth": {"type": "integer", "minimum": 1, "maximum": 4, "description": "Levels to show, default 2"}}}),
         Tool(name="vault_read", annotations=_READ,
-             description="Read one note (markdown or other text file) from the user's Obsidian vault.",
+             description="Notatki Obsidian: przeczytaj notatkę. Read one note (markdown or other text file) from the user's Obsidian vault.",
              inputSchema={"type": "object", "additionalProperties": False, "required": ["path"],
                           "properties": {"path": _path_prop("Note path, e.g. 'Uczelnia/Sem3/Metrologia elektryczna/Karta przedmiotu.md'")}}),
         Tool(name="vault_search", annotations=_READ,
-             description="Find notes in the user's Obsidian vault that contain a phrase (case-insensitive) or have it in the file name.",
+             description="Notatki Obsidian: znajdź w notatkach. Find notes in the user's Obsidian vault that contain a phrase (case-insensitive) or have it in the file name.",
              inputSchema={"type": "object", "additionalProperties": False, "required": ["query"], "properties": {
                  "query": {"type": "string"}, "path": _path_prop("Optional folder to search in")}}),
         Tool(name="vault_write", annotations=_WRITE,
-             description=("Create a note, append to one, or overwrite one (.md only) in the user's Obsidian vault. "
+             description=("Notatki Obsidian: dopisz do notatki, utwórz albo uzupełnij notatkę. Create a note, append to one, or overwrite one (.md only) in the user's Obsidian vault. "
                           "Prefer 'append' for adding to existing notes; use 'overwrite' only when rewriting a note the "
                           "user asked you to rewrite. Write in Polish, Obsidian markdown, [[wikilinks]] by note name. " + LAYOUT),
              inputSchema={"type": "object", "additionalProperties": False, "required": ["path", "content"], "properties": {
@@ -58,7 +58,7 @@ async def list_tools() -> list[Tool]:
                  "content": {"type": "string"},
                  "mode": {"type": "string", "enum": ["create", "append", "overwrite"], "description": "Default append"}}}),
         Tool(name="vault_propose_moves", annotations=_WRITE,
-             description=("Propose moving or renaming files/folders in the vault, e.g. sorting Inbox/ into the right course or "
+             description=("Notatki Obsidian: uporządkuj, posprzątaj, przenieś pliki z Inbox notatek do folderów (nie poczta). Propose moving or renaming files/folders in the vault, e.g. sorting Inbox/ into the right course or "
                           "project. Nothing moves now: the user reviews the plan in the 'Porządki w vaulcie' window and approves "
                           "or rejects it. Tell the user a plan is waiting. Destination paths must not exist yet. " + LAYOUT),
              inputSchema={"type": "object", "additionalProperties": False, "required": ["moves", "reason"], "properties": {
