@@ -2202,9 +2202,55 @@ function notifyIntegrationsChanged() {
   } catch (_) {}
 }
 
+// Web Push for this device (src/web_push.py forwards every ntfy message here). Admin-only on the
+// server; the row stays hidden when the browser cannot do push or the key endpoint refuses.
+async function initWebPushRow() {
+  const row = el('set-web-push-row'), btn = el('set-web-push-btn'), testBtn = el('set-web-push-test'), msg = el('set-web-push-msg');
+  if (!row || !('serviceWorker' in navigator) || !('PushManager' in window)) return;
+  const keyRes = await fetch('/api/push/key', { credentials: 'same-origin' });
+  if (!keyRes.ok) return;
+  const { public_key } = await keyRes.json();
+  const reg = await navigator.serviceWorker.register('/static/sw.js');  // returns the existing registration
+  const post = (path, body) => fetch(path, { method: 'POST', credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+  const show = async () => {
+    const sub = await reg.pushManager.getSubscription();
+    btn.textContent = sub ? 'Wyłącz' : 'Włącz';
+    testBtn.style.display = sub ? '' : 'none';
+    msg.textContent = Notification.permission === 'denied' ? 'Powiadomienia zablokowane w ustawieniach przeglądarki.' : '';
+    return sub;
+  };
+  row.style.display = 'flex';
+  await show();
+  btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    try {
+      const current = await reg.pushManager.getSubscription();
+      if (current) {
+        await post('/api/push/unsubscribe', { endpoint: current.endpoint });
+        await current.unsubscribe();
+      } else if (await Notification.requestPermission() === 'granted') {
+        const key = Uint8Array.from(atob(public_key.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+        const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+        const r = await post('/api/push/subscribe', { subscription: sub.toJSON(), label: navigator.userAgent });
+        if (!r.ok) { await sub.unsubscribe(); throw new Error('HTTP ' + r.status); }
+      }
+      await show();
+    } catch (e) {
+      msg.textContent = 'Nie udało się: ' + (e.message || e);
+    } finally { btn.disabled = false; }
+  });
+  testBtn.addEventListener('click', async () => {
+    const r = await post('/api/push/test');
+    const d = r.ok ? await r.json() : {};
+    msg.textContent = r.ok ? `Wysłano na ${d.sent}/${d.devices} urządzeń.` : 'Test nie wyszedł (HTTP ' + r.status + ').';
+  });
+}
+
 async function initReminderSettings() {
   const root = el('settings-modal');
   if (!root || !root.querySelector('[data-settings-panel="reminders"]')) return;
+  initWebPushRow().catch(e => console.warn('Web push setup failed', e));
 
   // Public URL field (used for deep-links in outgoing alert emails)
   const pubUrlIn = el('set-app-public-url');

@@ -835,6 +835,8 @@ app.include_router(setup_bus_routes())
 # Server panels: frrr.pl backup and the GPU PC (power, GPU load, report queue)
 from routes.server_panels_routes import setup_server_panels_routes
 app.include_router(setup_server_panels_routes())
+from routes.push_routes import setup_push_routes
+app.include_router(setup_push_routes())
 
 # Backup (export/import user data)
 from routes.backup_routes import setup_backup_routes
@@ -1272,6 +1274,9 @@ async def _startup_event():
     if _inprocess_pollers_enabled():
         from src.wieik_calendar_sync import sync_loop as _wieik_calendar_sync_loop
         _startup_tasks.append(asyncio.create_task(_wieik_calendar_sync_loop()))
+        # Forward the ntfy topic to the admin's devices as Web Push.
+        from src.web_push import bridge_loop as _web_push_bridge_loop
+        _startup_tasks.append(asyncio.create_task(_web_push_bridge_loop()))
 
     # Nightly skill audit — at ~02:00 local, test + judge a batch of the
     # least-recently-checked skills, auto-fixing/escalating weak ones (never
