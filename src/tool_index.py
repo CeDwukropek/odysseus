@@ -9,6 +9,7 @@ relevant ones per user message.
 import logging
 import hashlib
 import re
+import threading
 import time
 from typing import Dict, List, Optional, Set
 
@@ -638,6 +639,22 @@ def get_tool_index() -> Optional[ToolIndex]:
         logger.warning(f"ToolIndex init failed (will retry in {_RETRY_INTERVAL}s): {e}")
         _tool_index = None
         return None
+
+
+_warm_lock = threading.Lock()
+
+
+def warm_up(mcp_mgr=None, disabled_map: Optional[Dict] = None) -> None:
+    """Build the index and embed the MCP tools ahead of the first chat (called when the app opens).
+    Overlapping calls (two tabs) collapse into one; both steps are no-ops once done."""
+    if not _warm_lock.acquire(blocking=False):
+        return
+    try:
+        idx = get_tool_index()
+        if idx and mcp_mgr:
+            idx.index_mcp_tools(mcp_mgr, disabled_map)
+    finally:
+        _warm_lock.release()
 
 
 def reset_tool_index() -> None:

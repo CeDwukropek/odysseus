@@ -4381,6 +4381,8 @@ function startOdysseusApp() {
 
   // Non-critical startup work must not compete with first paint, chat send, or
   // chat switching. Panels load their own data when opened; these are only warmups.
+  // Build the agent's tool index while the user is still reading/typing (see /api/chat/warmup).
+  runNonCriticalStartup(() => fetch('/api/chat/warmup', { method: 'POST', credentials: 'same-origin' }).catch(() => {}), 1000);
   runNonCriticalStartup(() => {
     modelsModule.refreshModels(false).then(() => {
       try { sessionModule.updateModelPicker(); } catch (_) {}

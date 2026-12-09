@@ -9,7 +9,7 @@ import logging
 from datetime import datetime
 from typing import Dict, Any, AsyncGenerator, List, Optional
 
-from fastapi import APIRouter, Request, HTTPException, Form, Query, Depends
+from fastapi import APIRouter, BackgroundTasks, Request, HTTPException, Form, Query, Depends
 from fastapi.responses import StreamingResponse
 from pydantic import ValidationError
 
@@ -977,6 +977,17 @@ def setup_chat_routes(
             web_push.send("Odpowiedź gotowa", getattr(sess, "name", "") or "Rozmowa w Odysseusie",
                           f"/#{session_id}", f"chat-{session_id}")
         return push
+
+    @router.post("/api/chat/warmup")
+    async def chat_warmup(request: Request, background_tasks: BackgroundTasks) -> Dict[str, Any]:
+        """Called once when the app opens: build the tool index while the user is still typing, so the
+        first message gets its tools instead of timing out into the always-available set."""
+        require_api_token_scope(request, "chat")
+        from src.agent_loop import _load_mcp_disabled_map
+        from src.tool_index import warm_up
+        from src.tool_utils import get_mcp_manager
+        background_tasks.add_task(lambda: warm_up(get_mcp_manager(), _load_mcp_disabled_map()))
+        return {"ok": True}
 
     @router.post("/api/chat_stream")
     async def chat_stream(request: Request) -> StreamingResponse:
