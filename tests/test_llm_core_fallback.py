@@ -1491,3 +1491,19 @@ def test_summarize_stream_error():
     assert "400" in llm_core._summarize_stream_error('event: error\ndata: {"status": 400, "text": "nope"}\n\n')
     assert llm_core._summarize_stream_error(None) == "primary model failed"
     assert llm_core._summarize_stream_error("garbage") == "primary model failed"
+
+
+def test_degenerate_guard_allows_list_with_shared_prefix():
+    # Listing MCP tools repeats "mcp__builtin_browser_" in every line; that is not a loop.
+    guard = llm_core._DegenerateStreamGuard("local-model")
+    names = ["navigate", "click", "type", "scroll", "screenshot", "back", "forward", "reload",
+             "tabs", "close", "wait", "select", "hover", "press", "evaluate", "upload"]
+    for name in names:
+        for chunk in ["- `m", "cp", "__", "builtin", "_", "browser", "_", name, "`\n"]:
+            assert guard.check(chunk) is None
+
+
+def test_degenerate_guard_stops_phrase_loop():
+    guard = llm_core._DegenerateStreamGuard("local-model")
+    chunks = [guard.check("Also be a software developer mode? ") for _ in range(30)]
+    assert any(chunks)

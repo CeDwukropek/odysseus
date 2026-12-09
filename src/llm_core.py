@@ -406,9 +406,9 @@ class _DegenerateStreamGuard:
             # Phrase loops are common on some local quantized MLX/MoE models:
             # "Also be a software developer mode?" repeated forever will not
             # trip the single-token guard above, but it is still a wedged
-            # generation. Require many repeats of the same 4-gram so normal
-            # prose/list formatting is not interrupted.
-            grams = [tuple(self.recent_tokens[i:i + 4]) for i in range(0, len(self.recent_tokens) - 3)]
+            # generation. Require many repeats of the same 8-gram so normal
+            # prose and lists whose lines share a prefix (mcp__builtin_browser_*) are not interrupted.
+            grams = [tuple(self.recent_tokens[i:i + 8]) for i in range(0, len(self.recent_tokens) - 7)]
             if grams:
                 top_gram = max(set(grams), key=grams.count)
                 gram_count = grams.count(top_gram)
