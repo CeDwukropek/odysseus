@@ -344,6 +344,7 @@ class ToolIndex:
     # Obsidian vault requests (Polish word forms). "inbox" alone pulls in the whole e-mail toolset,
     # so "uporządkuj Inbox w notatkach" needs the vault tools forced in the same way.
     _VAULT_RE = re.compile(r"\b(notat\w*|obsidian\w*|vault\w*|vaulcie)\b")
+    _PREVIEW_RE = re.compile(r"\b(preview\w*|podgl[aą]d\w*|tailnet\w*)\b")
 
     _WEB_RE = re.compile(
         r"https?://|www\.|\b(?:visit|open|fetch|check|read)\s+(?:this\s+)?(?:url|link|site|website|page)\b",
@@ -551,6 +552,8 @@ class ToolIndex:
             base.update({"web_search", "web_fetch"})
         if self._VAULT_RE.search(ql):
             base.update(n for n in getattr(self, "_mcp_names", ()) if re.search(r"__vault_\w+$", n))
+        if self._PREVIEW_RE.search(ql):
+            base.update(n for n in getattr(self, "_mcp_names", ()) if re.search(r"__preview_links?_\w+$", n))
         # Hard steering: when the query is a clear "save info about a specific
         # person" pattern (address paste + name, phone next to a name, etc.),
         # the model has been observed defaulting to manage_memory even with
