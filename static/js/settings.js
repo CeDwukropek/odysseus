@@ -2211,6 +2211,8 @@ async function initWebPushRow() {
   if (!keyRes.ok) return;
   const { public_key } = await keyRes.json();
   const reg = await navigator.serviceWorker.register('/static/sw.js');  // returns the existing registration
+  // Scope is /static/, so the app page never triggers an update check: without this an old worker with no push handler stays.
+  await reg.update().catch(() => {});
   const post = (path, body) => fetch(path, { method: 'POST', credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
   const show = async () => {

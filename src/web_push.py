@@ -102,7 +102,8 @@ def send(title: str, body: str, url: str = "/", tag: str | None = None) -> int:
     for s in subscriptions():
         try:
             webpush({"endpoint": s["endpoint"], "keys": s["keys"]}, payload, vapid_private_key=KEY_FILE,
-                    vapid_claims={"sub": CONTACT}, ttl=24 * 3600, timeout=10)
+                    vapid_claims={"sub": CONTACT}, ttl=24 * 3600, timeout=10,
+                    headers={"Urgency": "high"})  # normal urgency waits for the phone to leave Doze
             sent += 1
         except WebPushException as exc:
             code = getattr(exc.response, "status_code", None)
