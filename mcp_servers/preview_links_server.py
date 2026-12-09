@@ -20,7 +20,10 @@ server = Server("preview-links")
 _READ = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
 _WRITE = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": False}
 _PORT = {"type": "integer", "minimum": 8440, "maximum": 8499, "description": "Tailnet port of the link, 8440-8499"}
+_NAME = {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$",
+         "description": "Project the link is for, e.g. the repo or folder name 'frrr-auto-contract'"}
 RULES = ("Links are tailnet only (the user's own devices, never the internet), ports 8440-8499. "
+         "Each line shows the project name in [brackets]; '[bez nazwy]' means nobody named it yet. "
          "Entries marked 'chroniony' or 'poza pulą' cannot be changed.")
 
 
@@ -28,15 +31,22 @@ RULES = ("Links are tailnet only (the user's own devices, never the internet), p
 async def list_tools() -> list[Tool]:
     return [
         Tool(name="preview_links_list", annotations=_READ,
-             description="Linki podglądu: pokaż linki do aplikacji na serwerze. List tailnet preview links (port -> local app). " + RULES,
+             description=("Linki podglądu: pokaż linki do aplikacji na serwerze, czy jest preview projektu. "
+                          "List tailnet preview links (port -> local app [project name]). Use it to answer "
+                          "'is there a preview for X'. " + RULES),
              inputSchema={"type": "object", "additionalProperties": False, "properties": {}}),
         Tool(name="preview_link_add", annotations=_WRITE,
              description=("Linki podglądu: utwórz link do aplikacji na serwerze. Create a tailnet preview link "
                           "https://<server>:<port> -> 127.0.0.1:<target>. The app must already listen on <target> on the host. "
-                          "Pick a free port in 8440-8499 (check preview_links_list first). Give the user the returned URL. " + RULES),
-             inputSchema={"type": "object", "additionalProperties": False, "required": ["port", "target"], "properties": {
-                 "port": _PORT,
+                          "Pick a free port in 8440-8499 (check preview_links_list first) and name it after the project. "
+                          "Give the user the returned URL. " + RULES),
+             inputSchema={"type": "object", "additionalProperties": False, "required": ["port", "target", "name"], "properties": {
+                 "port": _PORT, "name": _NAME,
                  "target": {"type": "integer", "minimum": 1024, "maximum": 65535, "description": "Local port the app listens on"}}}),
+        Tool(name="preview_link_label", annotations=_WRITE,
+             description="Linki podglądu: nazwij istniejący link (do jakiego projektu jest). Name an existing preview link. " + RULES,
+             inputSchema={"type": "object", "additionalProperties": False, "required": ["port", "name"],
+                          "properties": {"port": _PORT, "name": _NAME}}),
         Tool(name="preview_link_remove", annotations=_WRITE,
              description="Linki podglądu: usuń link do aplikacji. Remove a tailnet preview link by its port. " + RULES,
              inputSchema={"type": "object", "additionalProperties": False, "required": ["port"], "properties": {"port": _PORT}}),
@@ -65,7 +75,9 @@ def run(name: str, a: dict) -> dict:
     if name == "preview_links_list":
         return _api()
     if name == "preview_link_add":
-        return _api({"action": "add", "port": a["port"], "target": a["target"]})
+        return _api({"action": "add", "port": a["port"], "target": a["target"], "name": a["name"]})
+    if name == "preview_link_label":
+        return _api({"action": "label", "port": a["port"], "name": a["name"]})
     if name == "preview_link_remove":
         return _api({"action": "rm", "port": a["port"]})
     raise ValueError(f"Unknown tool: {name}")

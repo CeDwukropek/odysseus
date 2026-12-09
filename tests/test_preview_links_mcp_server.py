@@ -46,14 +46,17 @@ def host_api(monkeypatch):
 
 def test_tools_relay_to_host_api_with_token(host_api):
     assert server.run("preview_links_list", {})["links"][0].endswith("3101")
-    assert server.run("preview_link_add", {"port": 8455, "target": 3000}) == {"result": "https://host:8455"}
+    assert server.run("preview_link_add", {"port": 8455, "target": 3000, "name": "frrr"}) == {"result": "https://host:8455"}
+    server.run("preview_link_label", {"port": 8455, "name": "frrr-auto-contract"})
     server.run("preview_link_remove", {"port": 8455})
-    assert [r[2] for r in host_api] == [None, {"action": "add", "port": 8455, "target": 3000}, {"action": "rm", "port": 8455}]
+    assert [r[2] for r in host_api] == [None, {"action": "add", "port": 8455, "target": 3000, "name": "frrr"},
+                                        {"action": "label", "port": 8455, "name": "frrr-auto-contract"},
+                                        {"action": "rm", "port": 8455}]
     assert all(r[1] == "Bearer " + "t" * 32 for r in host_api)
 
 
 def test_host_refusal_reaches_the_agent(host_api):
-    assert server.run("preview_link_add", {"port": 8443, "target": 3000}) == {"error": "port 8443 is protected"}
+    assert server.run("preview_link_add", {"port": 8443, "target": 3000, "name": "x"}) == {"error": "port 8443 is protected"}
 
 
 def test_missing_config_is_reported_not_raised(monkeypatch):
