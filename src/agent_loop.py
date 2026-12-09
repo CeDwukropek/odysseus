@@ -3904,12 +3904,14 @@ async def stream_agent_loop(
                     timeout=_TOOL_SELECTION_TIMEOUT_SECONDS,
                 )
             except asyncio.TimeoutError:
+                # Leave _relevant_tools unset so the keyword fallback below still runs, as for a slow
+                # retrieval: the first message after a restart pays for the index build and used to
+                # get only the always-available tools, even when it named a tool outright.
                 logger.warning(
-                    "[tool-rag] Tool index init exceeded %.1fs; falling back to always-available tools",
+                    "[tool-rag] Tool index init exceeded %.1fs; falling back to keyword tool selection",
                     _TOOL_SELECTION_TIMEOUT_SECONDS,
                 )
                 tool_idx = None
-                _relevant_tools = set(ALWAYS_AVAILABLE)
             if tool_idx:
                 if mcp_mgr:
                     try:
@@ -3954,6 +3956,12 @@ async def stream_agent_loop(
         for keywords, tools in ToolIndex._KEYWORD_HINTS.items():
             if any(kw in ql for kw in keywords):
                 _relevant_tools.update(tools)
+        if mcp_mgr:
+            try:
+                _mcp_live = [t["qualified_name"] for t in mcp_mgr.get_all_tools(_mcp_disabled_map) if not t["is_disabled"]]
+                _relevant_tools.update(ToolIndex.mcp_hints(ql, _mcp_live))
+            except Exception as e:
+                logger.debug(f"[tool-rag] MCP keyword hints skipped: {e}")
         logger.info(f"[tool-rag] Keyword fallback selected: {sorted(_relevant_tools - ALWAYS_AVAILABLE)}")
 
     # If deterministic domain detection fired, seed the corresponding domain

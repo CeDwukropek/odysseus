@@ -105,3 +105,50 @@ def test_link_tools_are_hinted_while_the_slow_mcp_embedding_is_still_running():
     finally:
         release.set()
         worker.join()
+
+
+def test_first_chat_after_restart_still_gets_link_tools_when_the_index_is_slow(monkeypatch, caplog):
+    """Tool index build outlasting its budget used to leave only the always-available tools."""
+    import asyncio
+    import json
+    import logging
+    import time
+
+    import src.agent_loop as al
+    import src.tool_index as ti
+
+    class Mgr:
+        _generation = 1
+        get_all_tools = staticmethod(lambda disabled=None: [
+            {"qualified_name": "mcp__ab12__preview_links_list", "is_disabled": False},
+            {"qualified_name": "mcp__ab12__preview_link_add", "is_disabled": True}])
+        plan_mode_blocked_mcp = staticmethod(lambda: ({}, set()))
+        get_all_openai_schemas = staticmethod(lambda disabled_map=None: [])
+        get_tool_descriptions_for_prompt = staticmethod(lambda disabled_map=None: "")
+
+    monkeypatch.setattr(al, "get_setting", lambda key, default=None: default, raising=False)
+    monkeypatch.setattr(al, "get_mcp_manager", lambda: Mgr(), raising=False)
+    monkeypatch.setattr(al, "estimate_tokens", lambda *a, **k: 10, raising=False)
+    monkeypatch.setattr(al, "blocked_tools_for_owner", lambda owner: set(), raising=False)
+    monkeypatch.setattr(al, "_load_mcp_disabled_map", lambda: {}, raising=False)
+    monkeypatch.setattr(al, "_TOOL_SELECTION_TIMEOUT_SECONDS", 0.05, raising=False)
+    monkeypatch.setattr(ti, "get_tool_index", lambda: time.sleep(0.3), raising=False)
+
+    async def _fake_stream(_candidates, messages, **kwargs):
+        yield "data: " + json.dumps({"delta": "ok"}) + "\n\n"
+        yield "data: [DONE]\n\n"
+
+    monkeypatch.setattr(al, "stream_llm_with_fallback", _fake_stream, raising=False)
+
+    async def _run():
+        gen = al.stream_agent_loop("https://api.openai.com/v1", "gpt-test",
+                                   [{"role": "user", "content": "cześć"}, {"role": "assistant", "content": "Cześć!"},
+                                    {"role": "user", "content": "mamy postawiony preview dla projektu frrr?"}],
+                                   max_rounds=1, relevant_tools=None, owner="admin")
+        return [c async for c in gen]
+
+    with caplog.at_level(logging.INFO, logger="src.agent_loop"):
+        asyncio.run(_run())
+    fallback = [r.getMessage() for r in caplog.records if "Keyword fallback selected" in r.getMessage()]
+    assert fallback and "mcp__ab12__preview_links_list" in fallback[0]
+    assert "mcp__ab12__preview_link_add" not in fallback[0]  # disabled in the MCP settings
