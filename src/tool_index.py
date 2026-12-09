@@ -232,31 +232,18 @@ class ToolIndex:
         if gen == self._mcp_generation:
             return
 
-        # Remove old MCP entries
-        for lane in self._lanes:
-            try:
-                existing = lane.collection.get(where={"tool_type": "mcp"})
-                if existing and existing["ids"]:
-                    lane.collection.delete(ids=existing["ids"])
-            except Exception:
-                pass
-
         # Get current MCP tools
         try:
             all_tools = mcp_mgr.get_tool_descriptions_for_prompt(disabled_map or {})
         except Exception:
             all_tools = ""
 
-        if not all_tools:
-            self._mcp_generation = gen
-            return
-
         # Parse MCP tool descriptions from the prompt text
         docs = []
         ids = []
         metadatas = []
         current_server = ""
-        for line in all_tools.strip().split("\n"):
+        for line in (all_tools or "").strip().split("\n"):
             line = line.strip()
             # Track which server section we're in (for context in descriptions)
             if line.startswith("**") and line.endswith(":**"):
@@ -274,6 +261,19 @@ class ToolIndex:
                     docs.append(doc_text)
                     ids.append(f"mcp_{name}")
                     metadatas.append({"tool_name": name, "tool_type": "mcp"})
+
+        # Keyword hints (vault, preview links) need only the names; set them before the slow embedding
+        # upsert, which can outlast the agent's 1.5 s budget on a cold start and would leave them empty.
+        self._mcp_names = {m["tool_name"] for m in metadatas}
+
+        # Remove old MCP entries
+        for lane in self._lanes:
+            try:
+                existing = lane.collection.get(where={"tool_type": "mcp"})
+                if existing and existing["ids"]:
+                    lane.collection.delete(ids=existing["ids"])
+            except Exception:
+                pass
 
         if not docs:
             self._mcp_generation = gen
@@ -295,7 +295,6 @@ class ToolIndex:
             logger.warning("MCP tool indexing failed in all embedding lanes")
             return
         self._mcp_generation = gen
-        self._mcp_names = {m["tool_name"] for m in metadatas}
         logger.info(f"Indexed {len(docs)} MCP tools")
 
     def retrieve(self, query: str, k: int = 8) -> List[str]:

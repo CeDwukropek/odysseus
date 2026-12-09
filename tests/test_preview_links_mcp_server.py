@@ -68,3 +68,40 @@ def test_polish_preview_words_pull_in_link_tools():
     tools = ti.get_tools_for_query("zrób mi link do podglądu aplikacji na porcie 3000")
     assert {"mcp__ab12__preview_link_add", "mcp__ab12__preview_links_list"} <= tools
     assert not any("preview" in t for t in ti.get_tools_for_query("jaki autobus do Krakowa"))
+
+
+def test_link_tools_are_hinted_while_the_slow_mcp_embedding_is_still_running():
+    """Cold start: the embedding upsert outlasts the agent's 1.5 s budget. The names must be known before it."""
+    import threading
+
+    release = threading.Event()
+
+    class SlowLane:
+        name = "slow"
+
+        class collection:
+            get = staticmethod(lambda **kw: {"ids": []})
+            delete = staticmethod(lambda **kw: None)
+            upsert = staticmethod(lambda **kw: release.wait(5))
+
+        encode = staticmethod(lambda docs: [[0.0]] * len(docs))
+
+    class Mgr:
+        _generation = 1
+        get_tool_descriptions_for_prompt = staticmethod(lambda disabled: (
+            "**Preview Links:**\n- mcp__ab12__preview_links_list: list\n- mcp__ab12__preview_link_add: add\n"))
+
+    ti = ToolIndex.__new__(ToolIndex)
+    ti._lanes, ti._mcp_generation, ti._mcp_names = [SlowLane()], 0, set()
+    ti.retrieve = lambda query, k=8: []
+    worker = threading.Thread(target=ti.index_mcp_tools, args=(Mgr(),))
+    worker.start()
+    try:
+        for _ in range(100):
+            if ti._mcp_names:
+                break
+            threading.Event().wait(0.01)
+        assert "mcp__ab12__preview_link_add" in ti.get_tools_for_query("pokaż linki podglądu")
+    finally:
+        release.set()
+        worker.join()
