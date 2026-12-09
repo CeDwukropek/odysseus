@@ -18,7 +18,7 @@ import asyncio
 import json
 import logging
 import uuid
-from typing import AsyncGenerator, Dict, Optional
+from typing import AsyncGenerator, Callable, Dict, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -113,7 +113,8 @@ def get_active_run(session_id: str) -> Optional[_Run]:
 
 
 async def _drain(session_id: str, run: _Run, agen: AsyncGenerator[str, None],
-                 prev_task: Optional[asyncio.Task] = None) -> None:
+                 prev_task: Optional[asyncio.Task] = None,
+                 on_done: Optional[Callable[[], None]] = None) -> None:
     """Pull every event from the wrapped generator into the run buffer, fanning
     each out to live subscribers. Runs to completion regardless of subscribers."""
     subscribers_woken = False
@@ -136,6 +137,8 @@ async def _drain(session_id: str, run: _Run, agen: AsyncGenerator[str, None],
             _publish(run, ev)
         if run.status == "running":
             run.status = "done"
+            if on_done is not None:
+                asyncio.create_task(_call_on_done(session_id, on_done))
     except asyncio.CancelledError:
         run.status = "stopped"
         # Let the wrapped generator's own CancelledError handler run (it saves
@@ -172,9 +175,18 @@ async def _drain(session_id: str, run: _Run, agen: AsyncGenerator[str, None],
         _schedule_evict(session_id, run)
 
 
-def start(session_id: str, agen: AsyncGenerator[str, None]) -> _Run:
+async def _call_on_done(session_id: str, on_done: Callable[[], None]) -> None:
+    try:
+        await asyncio.to_thread(on_done)
+    except Exception as e:  # a failed "answer ready" push must not touch the run
+        logger.warning("[agent-run] %s on_done failed: %s", session_id, e)
+
+
+def start(session_id: str, agen: AsyncGenerator[str, None],
+          on_done: Optional[Callable[[], None]] = None) -> _Run:
     """Start a detached run draining `agen` for a session. If a run is already in
-    flight for this session (e.g. a rapid double-send), it's cancelled first."""
+    flight for this session (e.g. a rapid double-send), it's cancelled first.
+    ``on_done`` runs in a thread once the run finishes normally (not stopped/failed)."""
     prev = _RUNS.get(session_id)
     prev_task: Optional[asyncio.Task] = None
     if prev:
@@ -193,7 +205,7 @@ def start(session_id: str, agen: AsyncGenerator[str, None]) -> _Run:
             prev.evict_task.cancel()
     run = _Run()
     _RUNS[session_id] = run
-    run.task = asyncio.create_task(_drain(session_id, run, agen, prev_task))
+    run.task = asyncio.create_task(_drain(session_id, run, agen, prev_task, on_done))
     return run
 
 

@@ -959,6 +959,25 @@ def setup_chat_routes(
     # ------------------------------------------------------------------ #
     # POST /api/chat_stream
     # ------------------------------------------------------------------ #
+    def _answer_ready_push(request: Request, session_id: str):
+        """Web Push "answer ready" for the admin's own chats (the push devices are the admin's). The phone's
+        service worker drops it while Odysseus is on screen, so it only shows after leaving the app."""
+        from core.middleware import require_admin
+        try:
+            require_admin(request)
+        except HTTPException:
+            return None
+
+        def push():
+            from src import web_push
+            try:
+                sess = session_manager.get_session(session_id)
+            except Exception:  # deleted meanwhile: still say the answer is ready
+                sess = None
+            web_push.send("Odpowiedź gotowa", getattr(sess, "name", "") or "Rozmowa w Odysseusie",
+                          f"/#{session_id}", f"chat-{session_id}")
+        return push
+
     @router.post("/api/chat_stream")
     async def chat_stream(request: Request) -> StreamingResponse:
         require_api_token_scope(request, "chat")
@@ -2622,7 +2641,7 @@ def setup_chat_routes(
         if compare_mode:
             return StreamingResponse(_safe_stream(), media_type="text/event-stream")
 
-        _detached_run = agent_runs.start(session, _safe_stream())
+        _detached_run = agent_runs.start(session, _safe_stream(), _answer_ready_push(request, session))
         return StreamingResponse(
             agent_runs.subscribe(session, _detached_run),
             media_type="text/event-stream",

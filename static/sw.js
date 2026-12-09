@@ -7,7 +7,7 @@
 //   - Other static assets (images/fonts/libs): cache-first with bg refresh.
 //   - API / non-GET: never cached.
 // Bump CACHE_NAME whenever the precache list or SW logic changes.
-const CACHE_NAME = 'odysseus-v381-web-push';
+const CACHE_NAME = 'odysseus-v382-answer-ready-push';
 
 // KaTeX resolves these from its own stylesheet, so caching the CSS without them
 // gives offline math fallback glyphs instead of proper typesetting.
@@ -242,12 +242,19 @@ self.addEventListener('fetch', (e) => {
 self.addEventListener('push', (e) => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch (_) { d = { body: e.data && e.data.text() }; }
-  e.waitUntil(self.registration.showNotification(d.title || 'Odysseus', {
-    body: d.body || '',
-    icon: '/static/icons/icon-192.png',
-    tag: d.tag || undefined,
-    data: { url: d.url || '/' },
-  }));
+  e.waitUntil((async () => {
+    // "Answer ready" is only news when Odysseus is not on screen; Chrome allows no notification then.
+    if ((d.tag || '').startsWith('chat-')) {
+      const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      if (wins.some(w => w.visibilityState === 'visible')) return;
+    }
+    await self.registration.showNotification(d.title || 'Odysseus', {
+      body: d.body || '',
+      icon: '/static/icons/icon-192.png',
+      tag: d.tag || undefined,
+      data: { url: d.url || '/' },
+    });
+  })());
 });
 
 self.addEventListener('notificationclick', (e) => {
