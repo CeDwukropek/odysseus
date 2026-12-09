@@ -178,6 +178,7 @@ function initRailHoverLabels() {
     'rail-buses': 'Buses',
     'rail-frrr': 'Kopia',
     'rail-pc': 'PC',
+    'rail-server': 'Serwer',
     'rail-vault': 'Vault',
     'rail-calendar': 'Calendar',
     'rail-compare': 'Compare',
@@ -1091,10 +1092,11 @@ function initializeEventListeners() {
     });
   }
 
-  // Server panel buttons (Kopia frrr.pl, PC z RTX)
+  // Server panel buttons (Kopia frrr.pl, PC z RTX, Serwer, Porządki w vaulcie)
   for (const [btnId, modalId, isOpen, open, close] of [
     ['tool-frrr-btn', 'frrr-modal', serverPanels.isFrrrOpen, serverPanels.openFrrr, serverPanels.closeFrrr],
     ['tool-pc-btn', 'pc-modal', serverPanels.isPcOpen, serverPanels.openPc, serverPanels.closePc],
+    ['tool-server-btn', 'server-modal', serverPanels.isServerOpen, serverPanels.openServer, serverPanels.closeServer],
     ['tool-vault-btn', 'vault-modal', serverPanels.isVaultOpen, serverPanels.openVault, serverPanels.closeVault],
   ]) {
     el(btnId)?.addEventListener('click', async () => {
@@ -1258,6 +1260,7 @@ function initializeEventListeners() {
     '/buses':    () => document.getElementById('tool-buses-btn')?.click(),
     '/frrr':     () => document.getElementById('tool-frrr-btn')?.click(),
     '/pc':       () => document.getElementById('tool-pc-btn')?.click(),
+    '/server':   () => document.getElementById('tool-server-btn')?.click(),
     '/vault':    () => document.getElementById('tool-vault-btn')?.click(),
     '/library':  () => sessionModule && sessionModule.openLibrary && sessionModule.openLibrary(),
   };
@@ -3783,6 +3786,7 @@ function startOdysseusApp() {
     'rail-buses':     'tool-buses-btn',
     'rail-frrr':      'tool-frrr-btn',
     'rail-pc':        'tool-pc-btn',
+    'rail-server':    'tool-server-btn',
     'rail-vault':     'tool-vault-btn',
     'rail-calendar':  'tool-calendar-btn',
     'rail-notes':     'tool-notes-btn',

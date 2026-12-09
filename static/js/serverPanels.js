@@ -1,17 +1,19 @@
 /**
- * Server panels — two tool windows backed by /api/server-panels:
+ * Server panels — tool windows backed by /api/server-panels:
  *
  *  - "Kopia frrr.pl": the weekly backup of frrr.pl to the GPU PC (state, live log,
  *    history, manual start). The run itself lives in ~/server-ops on the host.
  *  - "PC z RTX": power (plug, watts, SSH, LM Studio), GPU load and VRAM, what the graphics
  *    card is busy with (each compute process with its command line, e.g. a training run) and power buttons.
+ *  - "Serwer": containers, RAM, disk, load and temperature, errors from container logs, backup ages,
+ *    the Tailscale key deadline, the running Odysseus version and cron results. Read-only.
  *
  * Both windows poll while open; nothing runs in the background when they are closed.
  */
 
 import uiModule from './ui.js';
 import { makeWindowDraggable } from './windowDrag.js';
-import { prettyCmd } from './serverPanels/logic.js';
+import { prettyCmd, fmtBytes, containerState } from './serverPanels/logic.js';
 
 const API = `${window.location.origin}/api/server-panels`;
 const esc = uiModule.esc;
@@ -287,6 +289,88 @@ const pcPanel = makePanel({
   },
 });
 
+// ---- Serwer ----
+
+export const SERVER_ICON_PATHS = '<rect width="20" height="8" x="2" y="2" rx="2"/><rect width="20" height="8" x="2" y="14" rx="2"/><path d="M6 6h.01"/><path d="M6 18h.01"/>';
+
+const sectionError = (v) => (v && v.error ? errorBox(v.error) : '');
+
+function containerRow(c) {
+  const st = containerState(c);
+  const since = c.state === 'running' ? `od ${daysAgo(c.started)}` : c.finished && !c.finished.startsWith('0001') ? `${daysAgo(c.finished)}` : '';
+  const note = [c.mem ? `RAM ${c.mem}` : '', c.restarts ? `restartów: ${c.restarts}` : '', since].filter(Boolean).join(' · ');
+  return `<div class="srv-row"><span class="srv-row-main">${esc(c.name)}</span>${badge(st)}<span class="srv-row-note">${esc(note)}</span></div>`;
+}
+
+function deadline(label, when, hint, bad) {
+  return `<div class="srv-row"><span class="srv-row-main">${esc(label)}</span>${badge(bad ? ['err', 'Uwaga'] : ['ok', 'OK'])}<span class="srv-row-note">${esc(when)}${hint ? ` · ${esc(hint)}` : ''}</span></div>`;
+}
+
+export function renderServer(root, data, error) {
+  const $ = (sel) => root.querySelector(sel);
+  if (error || !data) { $('.srv-tiles').innerHTML = errorBox(error || 'Brak danych'); return; }
+  const m = data.memory || {}, d = data.disk || {}, l = data.load || {}, t = data.temps || {};
+  const cs = Array.isArray(data.containers) ? data.containers : [];
+  const broken = cs.filter((c) => containerState(c)[0] === 'err');
+  const ramPct = m.total ? 100 * (m.total - m.available) / m.total : 0;
+  const images = (data.docker_disk || []).find?.((r) => r.type === 'Images');
+
+  $('.srv-alerts').innerHTML = (data.alerts || []).map((a) => `<div class="srv-error">${esc(a)}</div>`).join('');
+  $('.srv-tiles').innerHTML = [
+    tile('RAM', m.error ? '–' : `${fmtBytes(m.total - m.available)} / ${fmtBytes(m.total)}${bar(ramPct, ramPct > 85 ? 'srv-hot' : '')}`,
+      esc(m.error || (m.swap_used ? `swap: ${fmtBytes(m.swap_used)}` : 'swap nieużywany'))),
+    tile('Dysk', d.error ? '–' : `${d.pct}%${bar(d.pct, d.pct > 80 ? 'srv-hot' : '')}`,
+      esc(d.error || `wolne ${fmtBytes(d.free)}${images ? ` · obrazy Docker ${images.size}, do odzyskania ${images.reclaimable}` : ''}`)),
+    tile('CPU', l.error ? '–' : `${l['1'].toFixed(2)}`, esc(l.error || `obciążenie (1 min) na ${l.cpus} rdz.${t.coretemp != null ? ` · ${Math.round(t.coretemp)}°C` : ''}${t.nvme != null ? ` · NVMe ${Math.round(t.nvme)}°C` : ''}`)),
+    tile('Kontenery', data.containers?.error ? '–' : `${cs.filter((c) => c.state === 'running').length} / ${cs.length}`,
+      broken.length ? `<span class="srv-err-text">${esc(`${broken.length} z problemem`)}</span>` : 'działające / wszystkie'),
+  ].join('');
+
+  $('.srv-updated').textContent = data.time ? `pomiar ${fmtTime(data.time)}` : '';
+  $('.srv-containers').innerHTML = sectionError(data.containers) || cs.map(containerRow).join('') || '<div class="srv-empty">Brak kontenerów</div>';
+
+  const errs = data.errors || [];
+  $('.srv-errors').innerHTML = errs.length
+    ? errs.slice(0, 40).map((e) => `<div class="srv-row" title="${esc(e.line)}"><span class="srv-row-dim">${esc(e.time ? fmt(e.time) : '')}</span><span class="srv-row-main">${esc(e.container)}</span><span class="srv-row-note">${esc(e.line)}</span></div>`).join('')
+    : '<div class="srv-empty">Brak błędów w logach od startu monitora.</div>';
+
+  const f = data.backups?.frrr || {}, o = data.backups?.odysseus || {}, ts = data.tailscale || {}, dep = data.deploy || {};
+  const frrrAge = f.last_ok ? Math.round((Date.now() - toDate(f.last_ok)) / 864e5) : null;
+  $('.srv-deadlines').innerHTML = [
+    f.error ? errorBox(`Kopia frrr.pl: ${f.error}`) : deadline('Kopia frrr.pl', f.last_ok ? `ostatnia udana ${daysAgo(f.last_ok)}` : 'żadna udana kopia z serwera',
+      f.running ? 'w toku' : f.last_state ? `ostatnia próba: ${f.last_state}` : '', frrrAge == null || frrrAge >= 8),
+    o.error ? errorBox(`Kopia Odysseusa: ${o.error}`) : deadline('Kopia danych Odysseusa', o.last ? daysAgo(o.last) : 'brak', 'robiona przy każdym deployu', !o.last),
+    ts.error ? errorBox(`Tailscale: ${ts.error}`) : deadline('Klucz Tailscale serwera', ts.key_expiry ? `wygasa ${fmt(ts.key_expiry)}` : 'nie wygasa',
+      ts.days_left != null ? `za ${ts.days_left} dni` : '', ts.days_left != null && ts.days_left <= 14),
+    dep.error ? errorBox(`Deploy: ${dep.error}`) : `<div class="srv-row" title="${esc(dep.commit || '')}"><span class="srv-row-main">Odysseus</span>${badge(['idle', dep.image || '?'])}<span class="srv-row-note">${esc(`od ${dep.running_since ? fmt(dep.running_since) : '?'} · ${dep.commit || ''}`)}</span></div>
+      <div class="srv-row"><span class="srv-row-main">Rollback</span><span class="srv-row-note">${esc(dep.rollback ? `ops/odysseus/rollback.sh ${dep.rollback} · obrazów do rollbacku: ${dep.rollback_images}` : 'brak')}</span></div>`,
+  ].join('');
+
+  const cron = Array.isArray(data.cron) ? data.cron : [];
+  $('.srv-cron').innerHTML = sectionError(data.cron) || cron.map((j) => `<div class="srv-row" title="${esc(j.log)}"><span class="srv-row-main">${esc(j.name)}</span>${badge(j.error ? ['err', 'Błąd'] : j.last ? ['ok', daysAgo(j.last)] : ['idle', 'brak logu'])}<span class="srv-row-note">${esc(j.line || '')}</span></div>`).join('');
+}
+
+const serverPanel = makePanel({
+  id: 'server-modal',
+  title: 'Serwer',
+  icon: SERVER_ICON_PATHS,
+  path: '/server',
+  pollMs: 15000,
+  skeleton: `
+    <div class="srv-alerts"></div>
+    <div class="srv-tiles"><div class="srv-empty">Ładowanie…</div></div>
+    <div class="srv-section"><span>Kontenery</span><span class="srv-updated"></span></div>
+    <div class="srv-containers"></div>
+    <div class="srv-section"><span>Błędy w logach</span><span>najnowsze na górze</span></div>
+    <div class="srv-errors"></div>
+    <div class="srv-section"><span>Kopie, terminy, wersja</span></div>
+    <div class="srv-deadlines"></div>
+    <div class="srv-section"><span>Zadania cron</span><span>ostatnia linia logu</span></div>
+    <div class="srv-cron"></div>`,
+  render: renderServer,
+  onAction: () => {},
+});
+
 // ---- Porządki w vaulcie ----
 
 export const VAULT_ICON_PATHS = '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/><path d="m9 13 2 2 4-4"/>';
@@ -343,5 +427,6 @@ const serverPanels = {
   openVault: vaultPanel.open, closeVault: vaultPanel.close, isVaultOpen: vaultPanel.isOpen,
   openFrrr: frrrPanel.open, closeFrrr: frrrPanel.close, isFrrrOpen: frrrPanel.isOpen,
   openPc: pcPanel.open, closePc: pcPanel.close, isPcOpen: pcPanel.isOpen,
+  openServer: serverPanel.open, closeServer: serverPanel.close, isServerOpen: serverPanel.isOpen,
 };
 export default serverPanels;

@@ -966,6 +966,10 @@ async def serve_frrr_backup(request: Request):
 async def serve_pc(request: Request):
     return await serve_index(request)
 
+@app.get("/server")
+async def serve_server(request: Request):
+    return await serve_index(request)
+
 @app.get("/vault")
 async def serve_vault(request: Request):
     return await serve_index(request)

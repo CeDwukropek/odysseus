@@ -7,7 +7,7 @@ from routes import server_panels_routes as panels
 
 
 def make_client(monkeypatch, handler, admin=True):
-    for name in ("FRRR_BACKUP_TOKEN", "PC_POWER_TOKEN"):
+    for name in ("FRRR_BACKUP_TOKEN", "PC_POWER_TOKEN", "SERVER_MONITOR_TOKEN"):
         monkeypatch.setenv(name, "t")
 
     def fake_admin(request):
@@ -114,7 +114,17 @@ def test_backup_run_conflict_passes_through(monkeypatch):
     assert r.status_code == 409 and r.json()["detail"] == "Kopia już trwa"
 
 
-@pytest.mark.parametrize("method,path", [("get", "/pc"), ("get", "/backup"), ("post", "/pc/on"), ("post", "/backup/run")])
+def test_server_monitor_is_relayed_and_its_warmup_reported(monkeypatch):
+    snap = {"disk": {"pct": 54}, "alerts": []}
+    client, calls = make_client(monkeypatch, lambda r: httpx.Response(200, json=snap))
+    assert client.get("/api/server-panels/server").json() == snap
+    assert calls == [("GET", "172.23.0.1", "/api")]
+    client, _ = make_client(monkeypatch, lambda r: httpx.Response(503, json={"detail": "Pierwszy pomiar jeszcze trwa."}))
+    r = client.get("/api/server-panels/server")
+    assert r.status_code == 503 and r.json()["detail"] == "Pierwszy pomiar jeszcze trwa."
+
+
+@pytest.mark.parametrize("method,path", [("get", "/pc"), ("get", "/backup"), ("get", "/server"), ("post", "/pc/on"), ("post", "/backup/run")])
 def test_every_route_is_admin_only(monkeypatch, method, path):
     client, calls = make_client(monkeypatch, upstream, admin=False)
     assert getattr(client, method)("/api/server-panels" + path).status_code == 403

@@ -9,3 +9,25 @@ export function prettyCmd(cmdline, fallback = '') {
   const args = m[3].replace(/"(?:[A-Za-z]:|\.{1,2})[\\/][^"]*"|(?:[A-Za-z]:|\.{1,2})[\\/]\S*/g, (path) => path.replace(/"/g, '').split(/[\\/]/).pop());
   return `${exe} ${args}`.trim();
 }
+
+/** 10106650624 -> '9.4 GB' */
+export function fmtBytes(n) {
+  if (n == null) return '–';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let i = 0;
+  while (n >= 1024 && i < units.length - 1) { n /= 1024; i += 1; }
+  return `${n.toFixed(i >= 3 ? 1 : 0)} ${units[i]}`;
+}
+
+/** Container -> [badge class, label]. Exit 0/143 is a clean stop; anything else or OOM is a crash. */
+export function containerState(c) {
+  if (c.state === 'running') {
+    if (c.health === 'unhealthy') return ['err', 'Unhealthy'];
+    if (c.health === 'starting') return ['run', 'Startuje'];
+    return ['ok', 'Działa'];
+  }
+  if (c.state === 'restarting') return ['run', 'Restartuje się'];
+  if (c.oom) return ['err', 'Zabity (OOM)'];
+  if (c.state === 'exited' && ![0, 143].includes(c.exit_code)) return ['err', `Padł (kod ${c.exit_code})`];
+  return ['idle', c.state === 'created' ? 'Utworzony' : 'Zatrzymany'];
+}

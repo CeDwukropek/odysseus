@@ -1,7 +1,8 @@
-"""Server panels: the weekly frrr.pl backup, the GPU PC (power, what the graphics card is busy with)
-and the vault move plans the agent proposed (they run only when approved here).
+"""Server panels: the weekly frrr.pl backup, the GPU PC (power, what the graphics card is busy with),
+the whole-server monitor and the vault move plans the agent proposed (they run only when approved here).
 
-Odysseus only relays: the backup service runs on the host (~/server-ops/ops/frrr-backup-api.py),
+Odysseus only relays: the backup and monitor services run on the host (~/server-ops/ops/frrr-backup-api.py,
+server-monitor-api.py; the monitor is read-only, so the agent can't change the server through it),
 pc-power is a container on the odysseus_default network. Every call is admin-only, because the buttons
 power a real computer on and off. Each upstream failing is reported in its own section, so a stuck
 GPU readout never blanks the power state.
@@ -28,6 +29,7 @@ def _upstreams():
     return {
         "backup": (os.getenv("FRRR_BACKUP_URL", "http://172.23.0.1:7120"), os.getenv("FRRR_BACKUP_TOKEN", "")),
         "power": (os.getenv("PC_POWER_URL", "http://pc-power:7100"), os.getenv("PC_POWER_TOKEN", "")),
+        "monitor": (os.getenv("SERVER_MONITOR_URL", "http://172.23.0.1:7121"), os.getenv("SERVER_MONITOR_TOKEN", "")),
     }
 
 
@@ -107,6 +109,11 @@ def setup_server_panels_routes(transport=None):
         if isinstance(result, dict) and result.get("status") == 409:
             raise HTTPException(status_code=409, detail="PC jest właśnie włączany albo wyłączany.")
         return _raise_on_error(result)
+
+    @router.get("/server")
+    async def server_state(request: Request):
+        require_admin(request)
+        return _raise_on_error(await call("monitor", "GET", "/api"))
 
     @router.get("/vault")
     def vault_plans(request: Request):

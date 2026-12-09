@@ -17,3 +17,21 @@ test('prettyCmd falls back when Windows gave no command line', () => {
   assert.equal(prettyCmd(null, 'python.exe'), 'python.exe');
   assert.equal(prettyCmd('', 'x.exe'), 'x.exe');
 });
+
+import { fmtBytes, containerState } from '../static/js/serverPanels/logic.js';
+
+test('fmtBytes picks a readable unit', () => {
+  assert.equal(fmtBytes(10106650624), '9.4 GB');
+  assert.equal(fmtBytes(512), '512 B');
+  assert.equal(fmtBytes(5 * 1024 * 1024), '5 MB');
+  assert.equal(fmtBytes(null), '–');
+});
+
+test('containerState separates crashes from clean stops', () => {
+  const c = { state: 'running', health: null, exit_code: 0, oom: false };
+  assert.deepEqual(containerState(c), ['ok', 'Działa']);
+  assert.deepEqual(containerState({ ...c, health: 'unhealthy' }), ['err', 'Unhealthy']);
+  assert.deepEqual(containerState({ ...c, state: 'exited', exit_code: 143 }), ['idle', 'Zatrzymany']);
+  assert.deepEqual(containerState({ ...c, state: 'exited', exit_code: 255 }), ['err', 'Padł (kod 255)']);
+  assert.deepEqual(containerState({ ...c, state: 'exited', exit_code: 137, oom: true }), ['err', 'Zabity (OOM)']);
+});
