@@ -39,6 +39,8 @@ def test_send_drops_devices_the_push_service_reports_gone(monkeypatch):
     calls = []
 
     def fake(sub, payload, **kw):
+        from py_vapid import Vapid
+        Vapid.from_file(kw["vapid_private_key"]).sign({**kw["vapid_claims"], "aud": "https://fcm.googleapis.com"})
         calls.append((sub["endpoint"], json.loads(payload), kw["vapid_claims"]))
         if sub["endpoint"].endswith("gone"):
             raise pywebpush.WebPushException("gone", response=httpx.Response(410))

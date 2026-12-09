@@ -97,12 +97,11 @@ def send(title: str, body: str, url: str = "/", tag: str | None = None) -> int:
 
     payload = json.dumps({"title": title or "Odysseus", "body": body or "", "url": url or "/", "tag": tag},
                          ensure_ascii=False)
-    pem = _private_key().private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
-                                       serialization.NoEncryption()).decode()
+    _private_key()  # creates KEY_FILE on first use; pywebpush reads a PEM only from a file path
     sent, gone = 0, []
     for s in subscriptions():
         try:
-            webpush({"endpoint": s["endpoint"], "keys": s["keys"]}, payload, vapid_private_key=pem,
+            webpush({"endpoint": s["endpoint"], "keys": s["keys"]}, payload, vapid_private_key=KEY_FILE,
                     vapid_claims={"sub": CONTACT}, ttl=24 * 3600, timeout=10)
             sent += 1
         except WebPushException as exc:
