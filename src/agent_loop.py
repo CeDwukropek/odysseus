@@ -2150,6 +2150,43 @@ def _document_stream_events(block: ToolBlock) -> list[dict]:
     return []
 
 
+_STICKY_TURNS = 3
+_STICKY_SERVER_MAX_TOOLS = 8  # small MCP servers (vault: 5) come along whole; the 40-tool browser does not
+
+
+def _recently_used_tools(messages: List[Dict], mcp_mgr=None, disabled_map: Optional[Dict] = None) -> Set[str]:
+    """Tools the last few assistant turns ran, kept for the follow-up.
+
+    A follow-up rarely names its tool again ("dopisz do karty EPE…" after vault_search). Without this the
+    model is handed an unrelated set, and an OpenAI-style server that only accepts offered tool names
+    turns its vault_read into get_bus_departures. A tool from a small MCP server brings its siblings,
+    so vault_search -> vault_read/vault_write works."""
+    used: Set[str] = set()
+    turns = 0
+    for message in reversed(messages):
+        if not isinstance(message, dict) or message.get("role") != "assistant":
+            continue
+        turns += 1
+        events = (message.get("metadata") or {}).get("tool_events")
+        if isinstance(events, list):
+            used.update(n for n in (_resolved_tool_event_name(e) for e in events if isinstance(e, dict)) if n)
+        if turns >= _STICKY_TURNS:
+            break
+    servers = {n.split("__")[1] for n in used if n.startswith("mcp__") and n.count("__") >= 2}
+    if servers and mcp_mgr:
+        try:
+            by_server: Dict[str, List[str]] = {}
+            for t in mcp_mgr.get_all_tools(disabled_map or {}):
+                if not t.get("is_disabled"):
+                    by_server.setdefault(t["server_id"], []).append(t["qualified_name"])
+            for sid in servers:
+                if len(by_server.get(sid, [])) <= _STICKY_SERVER_MAX_TOOLS:
+                    used.update(by_server.get(sid, []))
+        except Exception as e:
+            logger.debug(f"[tool-rag] sticky MCP siblings skipped: {e}")
+    return used
+
+
 def _recent_context_for_retrieval(messages: List[Dict], max_user: int = 3, max_chars: int = 600) -> str:
     """Build the tool-retrieval query from the last few USER turns, not just
     the latest one.
@@ -3963,6 +4000,13 @@ async def stream_agent_loop(
             except Exception as e:
                 logger.debug(f"[tool-rag] MCP keyword hints skipped: {e}")
         logger.info(f"[tool-rag] Keyword fallback selected: {sorted(_relevant_tools - ALWAYS_AVAILABLE)}")
+
+    # Not for a caller-provided set: an approved replay must run with exactly the tools that were approved.
+    if not guide_only and relevant_tools is None and _relevant_tools is not None:
+        _sticky = _recently_used_tools(messages, mcp_mgr, _mcp_disabled_map) - set(_relevant_tools)
+        if _sticky:
+            _relevant_tools = set(_relevant_tools) | _sticky
+            logger.info(f"[tool-rag] Kept tools used in recent turns: {sorted(_sticky)}")
 
     # If deterministic domain detection fired, seed the corresponding domain
     # tools into the selected tool set. This is not direct prompt-pack
