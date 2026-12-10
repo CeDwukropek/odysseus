@@ -732,5 +732,9 @@ export function closeBuses() {
 
 export function isBusesOpen() { return _open; }
 
+// Swipe-down on mobile hides the modal itself (ui.js); without this the toggle
+// button still sees it open and the first tap only "closes" it.
+window.addEventListener('modal-dismissed', (e) => { if (e.detail?.id === 'buses-modal') closeBuses(); });
+
 const busesModule = { openBuses, closeBuses, isBusesOpen };
 export default busesModule;
