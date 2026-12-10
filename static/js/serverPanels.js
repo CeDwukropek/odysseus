@@ -156,6 +156,9 @@ function makePanel({ id, title, icon, path, pollMs, skeleton, render, onAction }
     },
     isOpen: () => !!close,
   };
+  // Swipe-down on mobile hides the modal itself (ui.js); without this the toggle
+  // button still sees it open and the first tap only "closes" it.
+  window.addEventListener('modal-dismissed', (e) => { if (e.detail?.id === id) panel.close(); });
   return panel;
 }
 

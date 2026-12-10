@@ -41879,6 +41879,7 @@ body.settings-sidebar-resize-active {
 .srv-section span + span { font-weight: 400; font-size: 12px; opacity: .55; }
 .srv-log {
   margin: 0; padding: 10px 12px; max-height: 260px; overflow: auto; border-radius: 8px;
+  flex-shrink: 0; /* .srv-body is a flex column: with a long history the log got squeezed to one line */
   border: 1px solid var(--border); background: color-mix(in srgb, var(--panel) 60%, #000);
   font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-word;
 }
