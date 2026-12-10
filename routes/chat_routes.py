@@ -302,6 +302,17 @@ _RECENT_BROWSER_CONTEXT_RE = re.compile(
     r"form\s+submission|playwright|automation)\b",
     re.I,
 )
+# Requests that need the real browser, English and Polish. Without the Polish forms "Wejdź na
+# books.toscrape.com" got no browser tools and the model's navigate was squeezed into vault_tree.
+_BROWSER_INTENT_RE = re.compile(
+    r"\b(browser|browse|open\s+(?:the\s+)?(?:site|page|url|link)|"
+    r"click|fill(?:\s+out)?|submit|send\s+(?:the\s+)?form|"
+    r"contact\s+form|web\s*form|form\s+submission|"
+    r"przeglądark\w*|kliknij\w*|wypełnij\w*\s+formularz\w*|zrzut\w*\s+ekranu|screenshot\w*|"
+    r"(?:wejdź|wejdz|otwórz|otworz|przejdź|przejdz|zaloguj\s+się)\s+(?:na\s+|do\s+)?(?:stron\w*|"
+    r"(?:https?://)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}))\b"
+)
+
 _BROWSER_MCP_TOOLS = {
     "mcp__builtin_browser__browser_navigate",
     "mcp__builtin_browser__browser_snapshot",
@@ -1071,12 +1082,7 @@ def setup_chat_routes(
                 r"\b(search|look\s*up|lookup|google|browse|web|online|latest|current|today|news|weather|forecast|rate|exchange\s+rate)\b",
                 _msg_l,
             ))
-            _explicit_browser_intent = bool(re.search(
-                r"\b(browser|browse|open\s+(?:the\s+)?(?:site|page|url|link)|"
-                r"click|fill(?:\s+out)?|submit|send\s+(?:the\s+)?form|"
-                r"contact\s+form|web\s*form|form\s+submission)\b",
-                _msg_l,
-            ))
+            _explicit_browser_intent = bool(_BROWSER_INTENT_RE.search(_msg_l))
         _allow_browser_for_web_turn = bool(
             _explicit_browser_intent
             or _explicit_web_intent
