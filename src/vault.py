@@ -104,6 +104,30 @@ def write(rel: str, content: str, mode: str = "append", root: str | None = None)
     return {"path": rel.strip("/"), "mode": mode, "created": not exists}
 
 
+def edit(rel: str, old: str, new: str, root: str | None = None) -> dict:
+    """Replace one exact fragment of a note (new='' deletes it). Safer than overwrite for a small change:
+    nothing else in the note can get lost. The fragment must occur exactly once."""
+    path = resolve(rel, root, must_exist=True)
+    if os.path.isdir(path):
+        raise VaultError(f"To folder, nie plik: {rel}")
+    if os.path.splitext(path)[1].lower() != ".md":
+        raise VaultError("Agent zmienia tylko notatki .md")
+    if not old:
+        raise VaultError("Podaj fragment do zmiany (old)")
+    with open(path, encoding="utf-8", newline="") as f:
+        text = f.read()
+    if "\r\n" in text:  # vault_read hands out \n; keep the file's Windows line endings
+        old, new = old.replace("\r\n", "\n").replace("\n", "\r\n"), new.replace("\r\n", "\n").replace("\n", "\r\n")
+    count = text.count(old)
+    if count == 0:
+        raise VaultError("Nie ma takiego fragmentu w notatce – przeczytaj ją przez vault_read i skopiuj fragment dokładnie")
+    if count > 1:
+        raise VaultError(f"Fragment występuje {count} razy – dodaj otaczający tekst, żeby wskazywał jedno miejsce")
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write(text.replace(old, new, 1))
+    return {"path": rel.strip("/"), "edited": True}
+
+
 def search(query: str, rel: str = "", limit: int = 30, root: str | None = None) -> list[dict]:
     """Case-insensitive text search in notes; one hit per line."""
     root = os.path.realpath(root or VAULT_ROOT)

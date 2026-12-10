@@ -43,6 +43,30 @@ def test_tree_on_a_file_says_so_instead_of_an_empty_list(v):
     assert vault.tree("Uczelnia/Sem3/Metrologia", 2, root) == ["Uczelnia/Sem3/Metrologia/Metrologia.md"]
 
 
+def test_edit_replaces_one_exact_fragment_and_keeps_the_rest(v):
+    root, _ = v
+    note = "Uczelnia/Sem3/Metrologia/Metrologia.md"
+    vault.write(note, "## Zaliczenie\nKolokwium: TBA\n", "append", root)
+    vault.edit(note, "Kolokwium: TBA", "Kolokwium: na platformie Delta", root)
+    text = vault.read(note, root)
+    assert "Kolokwium: na platformie Delta" in text and text.startswith("Notatki: [[Inbox/Wykład 3]]")
+    for old, msg in (("nie ma mnie", "Nie ma takiego fragmentu"), ("Wykład 3", "występuje"), ("", "Podaj fragment")):
+        with pytest.raises(vault.VaultError, match=msg):
+            vault.edit(note, old, "x", root)
+    with pytest.raises(vault.VaultError, match="folder"):
+        vault.edit("Uczelnia/Sem3", "a", "b", root)
+
+
+def test_edit_keeps_windows_line_endings(v):
+    root, _ = v
+    path = os.path.join(root, "Inbox", "crlf.md")
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write("a\r\nTermin: ?\r\nb\r\n")
+    vault.edit("Inbox/crlf.md", "a\nTermin: ?", "a\nTermin: 20.01", root)  # as vault_read shows it
+    with open(path, encoding="utf-8", newline="") as f:
+        assert f.read() == "a\r\nTermin: 20.01\r\nb\r\n"
+
+
 def test_write_modes(v):
     root, _ = v
     vault.write("Uczelnia/Sem3/Nowy/Notatka.md", "A", "create", root)

@@ -51,12 +51,22 @@ async def list_tools() -> list[Tool]:
                  "query": {"type": "string"}, "path": _path_prop("Optional folder to search in")}}),
         Tool(name="vault_write", annotations=_WRITE,
              description=("Notatki Obsidian: dopisz do notatki, utwórz albo uzupełnij notatkę. Create a note, append to one, or overwrite one (.md only) in the user's Obsidian vault. "
-                          "Prefer 'append' for adding to existing notes; use 'overwrite' only when rewriting a note the "
+                          "Prefer 'append' for adding to existing notes and vault_edit for changing text inside one; "
+                          "use 'overwrite' only when rewriting a note the "
                           "user asked you to rewrite. Write in Polish, Obsidian markdown, [[wikilinks]] by note name. " + LAYOUT),
              inputSchema={"type": "object", "additionalProperties": False, "required": ["path", "content"], "properties": {
                  "path": _path_prop("Note path ending in .md"),
                  "content": {"type": "string"},
                  "mode": {"type": "string", "enum": ["create", "append", "overwrite"], "description": "Default append"}}}),
+        Tool(name="vault_edit", annotations=_WRITE,
+             description=("Notatki Obsidian: popraw, zmień, uaktualnij fragment notatki. Replace one exact fragment of a note "
+                          "(.md) with new text; empty new_text deletes it. Read the note with vault_read first and copy "
+                          "old_text exactly, with enough context to occur once. Prefer this over vault_write overwrite "
+                          "for changes inside a note; use vault_write append to add at the end. " + LAYOUT),
+             inputSchema={"type": "object", "additionalProperties": False, "required": ["path", "old_text", "new_text"],
+                          "properties": {"path": _path_prop("Note path ending in .md"),
+                                         "old_text": {"type": "string", "description": "Exact current text to replace"},
+                                         "new_text": {"type": "string", "description": "Replacement text ('' deletes)"}}}),
         Tool(name="vault_propose_moves", annotations=_WRITE,
              description=("Notatki Obsidian: uporządkuj, posprzątaj, przenieś pliki z Inbox notatek do folderów (nie poczta). Propose moving or renaming files/folders in the vault, e.g. sorting Inbox/ into the right course or "
                           "project. Nothing moves now: the user reviews the plan in the 'Porządki w vaulcie' window and approves "
@@ -88,6 +98,8 @@ def run(name: str, a: dict):
         return {"hits": vault.search(a["query"], a.get("path", ""))}
     if name == "vault_write":
         return vault.write(a["path"], a["content"], a.get("mode") or "append")
+    if name == "vault_edit":
+        return vault.edit(a["path"], a["old_text"], a["new_text"])
     if name == "vault_propose_moves":
         plan = vault.propose(a.get("moves") or [], a.get("reason", ""))
         _notify(plan)

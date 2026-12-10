@@ -343,7 +343,7 @@ class ToolIndex:
     )
     # Obsidian vault requests (Polish word forms). "inbox" alone pulls in the whole e-mail toolset,
     # so "uporządkuj Inbox w notatkach" needs the vault tools forced in the same way.
-    _VAULT_RE = re.compile(r"\b(notat\w*|obsidian\w*|vault\w*|vaulcie)\b")
+    _VAULT_RE = re.compile(r"\b(notat\w*|obsidian\w*|vault\w*|vaulcie|kart\w*\s+przedmiot\w*)\b")
     _PREVIEW_RE = re.compile(r"\b(preview\w*|podgl[aą]d\w*|tailnet\w*)\b")
 
     @classmethod
