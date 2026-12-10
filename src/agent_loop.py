@@ -2172,7 +2172,14 @@ def _recently_used_tools(messages: List[Dict], mcp_mgr=None, disabled_map: Optio
             used.update(n for n in (_resolved_tool_event_name(e) for e in events if isinstance(e, dict)) if n)
         if turns >= _STICKY_TURNS:
             break
-    servers = {n.split("__")[1] for n in used if n.startswith("mcp__") and n.count("__") >= 2}
+    return _with_small_server_siblings(used, mcp_mgr, disabled_map)
+
+
+def _with_small_server_siblings(names: Set[str], mcp_mgr=None, disabled_map: Optional[Dict] = None) -> Set[str]:
+    """names plus every enabled tool of each small MCP server they come from. Retrieval handing over
+    vault_tree + vault_search but not vault_read made the model squeeze a file read into vault_tree."""
+    servers = {n.split("__")[1] for n in names if n.startswith("mcp__") and n.count("__") >= 2}
+    out = set(names)
     if servers and mcp_mgr:
         try:
             by_server: Dict[str, List[str]] = {}
@@ -2181,10 +2188,10 @@ def _recently_used_tools(messages: List[Dict], mcp_mgr=None, disabled_map: Optio
                     by_server.setdefault(t["server_id"], []).append(t["qualified_name"])
             for sid in servers:
                 if len(by_server.get(sid, [])) <= _STICKY_SERVER_MAX_TOOLS:
-                    used.update(by_server.get(sid, []))
+                    out.update(by_server.get(sid, []))
         except Exception as e:
-            logger.debug(f"[tool-rag] sticky MCP siblings skipped: {e}")
-    return used
+            logger.debug(f"[tool-rag] MCP siblings skipped: {e}")
+    return out
 
 
 def _recent_context_for_retrieval(messages: List[Dict], max_user: int = 3, max_chars: int = 600) -> str:
@@ -4007,6 +4014,10 @@ async def stream_agent_loop(
         if _sticky:
             _relevant_tools = set(_relevant_tools) | _sticky
             logger.info(f"[tool-rag] Kept tools used in recent turns: {sorted(_sticky)}")
+        _siblings = _with_small_server_siblings(set(_relevant_tools), mcp_mgr, _mcp_disabled_map) - set(_relevant_tools)
+        if _siblings:
+            _relevant_tools = set(_relevant_tools) | _siblings
+            logger.info(f"[tool-rag] Completed small MCP servers: {sorted(_siblings)}")
 
     # If deterministic domain detection fired, seed the corresponding domain
     # tools into the selected tool set. This is not direct prompt-pack
