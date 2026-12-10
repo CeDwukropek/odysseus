@@ -36,6 +36,13 @@ def test_tree_hides_config_and_search_finds_text_and_names(v):
     assert vault.search("wykład 3", root=root)[0]["line"] == 0  # file name match
 
 
+def test_tree_on_a_file_says_so_instead_of_an_empty_list(v):
+    root, _ = v
+    with pytest.raises(vault.VaultError, match="To plik.*vault_read"):
+        vault.tree("Inbox/Wykład 3.md", 2, root)
+    assert vault.tree("Uczelnia/Sem3/Metrologia", 2, root) == ["Uczelnia/Sem3/Metrologia/Metrologia.md"]
+
+
 def test_write_modes(v):
     root, _ = v
     vault.write("Uczelnia/Sem3/Nowy/Notatka.md", "A", "create", root)

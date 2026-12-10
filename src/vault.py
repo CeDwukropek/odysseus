@@ -57,6 +57,8 @@ def _walk(top: str):
 def tree(rel: str = "", depth: int = 2, root: str | None = None) -> list[str]:
     root = os.path.realpath(root or VAULT_ROOT)
     top = resolve(rel, root, must_exist=True)
+    if not os.path.isdir(top):  # walking a file yields nothing, which the agent read as "no files here"
+        raise VaultError(f"To plik, nie folder: {rel} – przeczytaj go przez vault_read")
     base_depth = top.count(os.sep)
     out = []
     for dirpath, dirs, files in _walk(top):
