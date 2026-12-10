@@ -2150,6 +2150,32 @@ def _document_stream_events(block: ToolBlock) -> list[dict]:
     return []
 
 
+_COERCED_RESCUE_MAX = 2  # per turn; each costs one extra model round
+
+
+def _coerced_call_rescue(reasoning: str, called: List[str], offered: Set[str], known: Set[str]) -> Set[str]:
+    """Tools the model named in its reasoning but was not offered, when it called none of the tools it named.
+
+    The prompt describes every MCP tool, but only a per-message subset is callable. An OpenAI-style server
+    (LM Studio) accepts only offered names, so a call to a missing tool comes out as some offered one:
+    vault_read became get_bus_departures, browser_navigate became vault_tree. The reasoning still names the
+    intended tool, which is the signal used here. Names without '_' (python, bash, grep) are ignored:
+    they are ordinary words in reasoning."""
+    if not reasoning or not called:
+        return set()
+    named = set()
+    for name in known:
+        short = name.rsplit("__", 1)[-1]
+        if "_" not in short:
+            continue
+        if re.search(rf"(?<![\w]){re.escape(name)}(?![\w])", reasoning) or \
+                re.search(rf"(?<![\w]){re.escape(short)}(?![\w])", reasoning):
+            named.add(name)
+    if not named or any(c in named for c in called):
+        return set()
+    return named - offered
+
+
 _STICKY_TURNS = 3
 _STICKY_SERVER_MAX_TOOLS = 8  # small MCP servers (vault: 5) come along whole; the 40-tool browser does not
 
@@ -4515,6 +4541,7 @@ async def stream_agent_loop(
     # lets a legit batch (e.g. 18 calendar events at once) through.
     _call_freq: collections.Counter = collections.Counter()
     _force_answer = False  # set by loop-breaker → next round runs with NO tools
+    _coerced_rescues = 0  # see _coerced_call_rescue
     # Supervisor: how many times we've nudged the model after it announced
     # an action without emitting the tool call. Capped to prevent a model
     # that *can't* call the tool from looping forever.
@@ -5407,6 +5434,44 @@ async def stream_agent_loop(
                     })
                     yield f'data: {json.dumps({"type": "agent_step", "round": round_num + 1})}\n\n'
                     continue
+
+        # Coerced call: the model reasoned about a tool it was not offered and the server turned the call into
+        # an offered one. Do not run that call; add the tools it meant and ask again.
+        if (tool_blocks and used_native and not _force_answer and not guide_only and relevant_tools is None
+                and _relevant_tools is not None and _coerced_rescues < _COERCED_RESCUE_MAX
+                and not (_ody_qwen_finetune_model or _ody_doc_finetune_mode or _ody_notes_finetune_mode)):
+            _known = {
+                n for n in (s.get("function", {}).get("name") for s in FUNCTION_TOOL_SCHEMAS)
+                if n and n not in disabled_tools and (_needs_admin or n not in _ADMIN_TOOLS)
+            }
+            if mcp_mgr:
+                try:
+                    _known |= {t["qualified_name"] for t in mcp_mgr.get_all_tools(_mcp_disabled_map)
+                               if not t.get("is_disabled") and t["qualified_name"] not in disabled_tools}
+                except Exception as e:
+                    logger.debug(f"[agent] coerced-call rescue: MCP list unavailable: {e}")
+            _missing = _coerced_call_rescue(
+                round_reasoning + "\n" + round_response,
+                [tc.get("name", "") for tc in (converted_calls or [])],
+                set(_tool_names_sent),
+                _known,
+            )
+            if _missing:
+                _coerced_rescues += 1
+                logger.warning(
+                    "[agent] coerced tool call on round %s: called %s but reasoned about %s; adding them and retrying",
+                    round_num, [tc.get("name") for tc in converted_calls], sorted(_missing),
+                )
+                _relevant_tools = set(_relevant_tools) | _missing
+                if _base_relevant_tools is not None:
+                    _base_relevant_tools = set(_base_relevant_tools) | _missing
+                messages.append({
+                    "role": "system",
+                    "content": "These tools are now available, call them directly: "
+                               + ", ".join(sorted(_missing)) + ". The previous tool call was not run.",
+                })
+                yield f'data: {json.dumps({"type": "agent_step", "round": round_num + 1})}\n\n'
+                continue
 
         # Force-answer round: we told the model to STOP calling tools and
         # answer. If it ignored that and emitted a (possibly DSML) tool
