@@ -41882,6 +41882,10 @@ body.settings-sidebar-resize-active {
   border: 1px solid var(--border); background: color-mix(in srgb, var(--panel) 60%, #000);
   font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-word;
 }
+/* phone: long lines wrap, so 260px showed only a few entries */
+@media (max-width: 768px) {
+  .srv-log { max-height: 65dvh; font-size: 13px; }
+}
 .srv-history, .srv-now { border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
 .srv-row { display: flex; align-items: center; gap: 10px; padding: 8px 12px; flex-wrap: wrap; }
 .srv-row + .srv-row { border-top: 1px solid var(--border); }
