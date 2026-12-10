@@ -24,7 +24,11 @@ def host_api(monkeypatch):
 
         def do_GET(self):
             seen.append(("GET", self.headers["Authorization"], None))
-            self._reply(200, {"links": ["https://host:8450 -> http://127.0.0.1:3101"]})
+            self._reply(200, {"links": [
+                {"url": "https://host:443", "port": 443, "target": "http://127.0.0.1:3001", "name": "nasz-atlas",
+                 "status": "outside pool"},
+                {"url": "https://host:8450", "port": 8450, "target": "http://127.0.0.1:3101", "name": None,
+                 "status": "editable"}]})
 
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -45,7 +49,10 @@ def host_api(monkeypatch):
 
 
 def test_tools_relay_to_host_api_with_token(host_api):
-    assert server.run("preview_links_list", {})["links"][0].endswith("3101")
+    listed = server.run("preview_links_list", {})
+    assert listed["links"][1]["target"].endswith("3101")
+    assert listed["for_user"] == ("- [nasz-atlas](https://host:443) → http://127.0.0.1:3001 (poza pulą)\n"
+                                  "- [bez nazwy](https://host:8450) → http://127.0.0.1:3101")
     assert server.run("preview_link_add", {"port": 8455, "target": 3000, "name": "frrr"}) == {"result": "https://host:8455"}
     server.run("preview_link_label", {"port": 8455, "name": "frrr-auto-contract"})
     server.run("preview_link_remove", {"port": 8455})

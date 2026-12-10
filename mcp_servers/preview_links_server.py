@@ -23,7 +23,7 @@ _PORT = {"type": "integer", "minimum": 8440, "maximum": 8499, "description": "Ta
 _NAME = {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$",
          "description": "Project the link is for, e.g. the repo or folder name 'frrr-auto-contract'"}
 RULES = ("Links are tailnet only (the user's own devices, never the internet), ports 8440-8499. "
-         "Each line shows the project name in [brackets]; '[bez nazwy]' means nobody named it yet. "
+         "name null = nobody named the link yet. "
          "Entries marked 'chroniony' or 'poza pulą' cannot be changed.")
 
 
@@ -32,8 +32,9 @@ async def list_tools() -> list[Tool]:
     return [
         Tool(name="preview_links_list", annotations=_READ,
              description=("Linki podglądu: pokaż linki do aplikacji na serwerze, czy jest preview projektu. "
-                          "List tailnet preview links (port -> local app [project name]). Use it to answer "
-                          "'is there a preview for X'. " + RULES),
+                          "List tailnet preview links: url, port, target (local app), name, status. Use it to answer "
+                          "'is there a preview for X'. Show the user the returned for_user text as is: it holds the "
+                          "clickable links. " + RULES),
              inputSchema={"type": "object", "additionalProperties": False, "properties": {}}),
         Tool(name="preview_link_add", annotations=_WRITE,
              description=("Linki podglądu: utwórz link do aplikacji na serwerze. Create a tailnet preview link "
@@ -71,9 +72,23 @@ def _api(body: dict | None = None) -> dict:
             return {"error": f"HTTP {exc.code}"}
 
 
+def for_user(links: list) -> str:
+    """Ready-to-paste Markdown: a small model copies this, but rebuilt the URLs as http://<server>:port."""
+    lines = []
+    for link in links:
+        if "url" not in link:
+            continue
+        note = {"protected": " (chroniony)", "outside pool": " (poza pulą)"}.get(link.get("status"), "")
+        lines.append(f"- [{link.get('name') or 'bez nazwy'}]({link['url']}) → {link.get('target', '')}{note}")
+    return "\n".join(lines)
+
+
 def run(name: str, a: dict) -> dict:
     if name == "preview_links_list":
-        return _api()
+        result = _api()
+        if isinstance(result.get("links"), list):
+            result["for_user"] = for_user(result["links"])
+        return result
     if name == "preview_link_add":
         return _api({"action": "add", "port": a["port"], "target": a["target"], "name": a["name"]})
     if name == "preview_link_label":
