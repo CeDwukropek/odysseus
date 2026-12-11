@@ -87,12 +87,13 @@ async def _ensure_tmux_session(name: str, cwd: str, env: Optional[dict]) -> None
     if await _tmux_has_session(name):
         await _run_exec("tmux", "send-keys", "-t", name, "stty -echo", "C-m", timeout=5)
         return
+    if env is None:
+        from src.tool_execution import agent_subprocess_env
+        env = agent_subprocess_env()
+    # `env -i`: the tmux server inherits Odysseus' full environment; start bash with only the allowlist.
     await _run_exec(
         "tmux", "new-session", "-d", "-s", name, "-c", cwd,
-        "env",
-        f"TERM={env.get('TERM', 'xterm-256color') if env else 'xterm-256color'}",
-        f"COLUMNS={env.get('COLUMNS', '120') if env else '120'}",
-        f"LINES={env.get('LINES', '40') if env else '40'}",
+        "env", "-i", *(f"{k}={v}" for k, v in env.items()),
         "/bin/bash",
         "--noprofile",
         "--norc",

@@ -747,6 +747,23 @@ def _split_bg_marker(content: str):
     return False, content
 
 
+# Environment the agent's bash/python/background jobs get: an allowlist, so the container's secrets
+# (admin password, service tokens, API keys) stay out of reach of model-written code and of a prompt
+# injection telling it to print `env`. New secrets added to .env later are excluded by default.
+_AGENT_ENV_KEYS = (
+    "PATH", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "TZ", "TMPDIR", "USER", "LOGNAME", "SHELL",
+    "PYTHONIOENCODING",
+    # Windows needs these to start processes at all
+    "SYSTEMROOT", "SystemRoot", "COMSPEC", "ComSpec", "PATHEXT", "WINDIR", "TEMP", "TMP", "USERPROFILE",
+)
+
+
+def agent_subprocess_env() -> Dict[str, str]:
+    env = {k: os.environ[k] for k in _AGENT_ENV_KEYS if k in os.environ}
+    env.update({"TERM": "xterm-256color", "COLUMNS": "120", "LINES": "40", "HOME": _AGENT_WORKDIR})
+    return env
+
+
 async def _direct_fallback(
     tool: str,
     content: str,
@@ -754,13 +771,7 @@ async def _direct_fallback(
     session_id: Optional[str] = None,
     owner: Optional[str] = None,
 ) -> Optional[Dict]:
-    _subproc_env = {
-        **os.environ,
-        "TERM": "xterm-256color",
-        "COLUMNS": "120",
-        "LINES": "40",
-        "HOME": _AGENT_WORKDIR,
-    }
+    _subproc_env = agent_subprocess_env()
 
     try:
         ctx = {
