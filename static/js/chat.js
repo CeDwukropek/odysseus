@@ -3705,16 +3705,8 @@ import { loadPanel } from './panels.js';
                   if (contentEl) {
                     const screenshotSrc = chatRenderer.safeToolScreenshotSrc(json.screenshot);
                     if (screenshotSrc) {
-                      const details = document.createElement('details');
-                      details.className = 'agent-tool-output';
-                      const summary = document.createElement('summary');
-                      summary.textContent = 'Screenshot';
-                      const img = document.createElement('img');
-                      img.src = screenshotSrc;
-                      img.style.cssText = 'max-width:100%;border-radius:6px;margin-top:6px;border:1px solid var(--border)';
-                      details.appendChild(summary);
-                      details.appendChild(img);
-                      contentEl.appendChild(details);
+                      // Shown in place, not folded; built from DOM nodes (img.src = screenshotSrc), never HTML.
+                      contentEl.appendChild(chatRenderer.toolScreenshotElement(screenshotSrc));
                     }
                   }
                 }

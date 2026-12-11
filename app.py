@@ -837,6 +837,8 @@ from routes.server_panels_routes import setup_server_panels_routes
 app.include_router(setup_server_panels_routes())
 from routes.push_routes import setup_push_routes
 app.include_router(setup_push_routes())
+from routes.screenshot_routes import setup_screenshot_routes
+app.include_router(setup_screenshot_routes())
 
 # Backup (export/import user data)
 from routes.backup_routes import setup_backup_routes

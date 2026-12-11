@@ -4770,11 +4770,11 @@ async def stream_agent_loop(
         ):
             if key in approved_result:
                 approved_event[key] = approved_result[key]
+        _approved_screenshot = None
         if approved_result.get("images"):
-            approved_image = approved_result["images"][0]
-            approved_event["screenshot"] = (
-                f"data:{approved_image['mimeType']};base64,{approved_image['data']}"
-            )
+            from src.tool_screenshots import display_src
+            _approved_screenshot = display_src(approved_result["images"][0])
+            approved_event["screenshot"] = _approved_screenshot
         yield "data: " + json.dumps(approved_event) + "\n\n"
         if approved_result.get("image_url"):
             yield (
@@ -4846,6 +4846,8 @@ async def stream_agent_loop(
         if approved_result.get("doc_id"):
             approved_tool_event["doc_id"] = approved_result["doc_id"]
             approved_tool_event["doc_title"] = approved_result.get("title", "")
+        if _approved_screenshot and not _approved_screenshot.startswith("data:"):
+            approved_tool_event["screenshot"] = _approved_screenshot
         tool_events.append(approved_tool_event)
         if approved.tool_name in _VERIFIER_EFFECTFUL_TOOLS:
             _effectful_used = True
@@ -6181,10 +6183,12 @@ async def stream_agent_loop(
             for k in ("image_url", "image_id", "image_prompt", "image_model", "image_size", "image_quality"):
                 if k in result:
                     tool_output_data[k] = result[k]
-            # Forward screenshots from browser tools (base64 images)
+            # Browser screenshots: stored as a file so the persisted event can show them after a reload
+            _screenshot_src = None
             if result.get("images"):
-                img = result["images"][0]
-                tool_output_data["screenshot"] = f"data:{img['mimeType']};base64,{img['data']}"
+                from src.tool_screenshots import display_src
+                _screenshot_src = display_src(result["images"][0])
+                tool_output_data["screenshot"] = _screenshot_src
             # Forward a file-write diff for inline before/after rendering
             if "diff" in result:
                 tool_output_data["diff"] = result["diff"]
@@ -6358,6 +6362,8 @@ async def stream_agent_loop(
             # this the diff shows live but vanishes from saved history.
             if result.get("diff"):
                 tool_event["diff"] = result["diff"]
+            if _screenshot_src and not _screenshot_src.startswith("data:"):  # never base64 into history
+                tool_event["screenshot"] = _screenshot_src
             if _pending_ask_user_event:
                 # Persist the structured question with the tool event.  On a
                 # reload, chatRenderer can restore the card; a later user

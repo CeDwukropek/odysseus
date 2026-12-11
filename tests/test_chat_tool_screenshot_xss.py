@@ -10,7 +10,7 @@ def test_live_tool_screenshot_does_not_template_raw_sse_value():
     chat = (_REPO / "static" / "js" / "chat.js").read_text(encoding="utf-8")
 
     assert "safeToolScreenshotSrc(json.screenshot)" in chat
-    assert 'img.src = screenshotSrc' in chat
+    assert "chatRenderer.toolScreenshotElement(screenshotSrc)" in chat  # DOM nodes, img.src set in the helper
     assert 'details.innerHTML = `<summary>Screenshot</summary><img src="${json.screenshot}"' not in chat
 
 
@@ -21,6 +21,10 @@ def test_restored_tool_screenshot_uses_raster_data_url_whitelist():
     assert "(?:png|jpe?g|gif|webp)" in renderer
     assert "safeToolScreenshotSrc(ev.screenshot)" in renderer
     assert 'src="${esc(ev.screenshot)}"' not in renderer
+    assert "img.src = src;" in renderer and "export function toolScreenshotElement(src)" in renderer
+    assert "\n  toolScreenshotElement,\n" in renderer  # chat.js uses the default export object
+    # Stored screenshots: only our own /api/screenshots/<32 hex>.<ext> path, nothing else on the server.
+    assert r"/^\/api\/screenshots\/[0-9a-f]{32}\.(?:png|jpg|webp)$/" in renderer
 
 
 def test_streaming_tool_labels_are_escaped_before_inner_html():

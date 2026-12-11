@@ -35,7 +35,32 @@ export function safeToolScreenshotSrc(raw) {
   if (/^data:image\/(?:png|jpe?g|gif|webp);base64,[a-z0-9+/=\s]+$/i.test(src)) {
     return src;
   }
+  // Stored copy (src/tool_screenshots.py): survives a reload, unlike the inline data URL.
+  if (/^\/api\/screenshots\/[0-9a-f]{32}\.(?:png|jpg|webp)$/.test(src)) {
+    return src;
+  }
   return '';
+}
+
+// Screenshot shown in the conversation (not folded away); a stored one opens full size on click.
+export function toolScreenshotElement(src) {
+  const img = document.createElement('img');
+  img.src = src;
+  img.alt = 'Zrzut ekranu';
+  img.loading = 'lazy';
+  img.className = 'agent-tool-screenshot';
+  img.style.cssText = 'display:block;max-width:100%;max-height:420px;border-radius:6px;margin-top:6px;border:1px solid var(--border)';
+  if (src.startsWith('/api/screenshots/')) {
+    const link = document.createElement('a');
+    link.href = src;
+    link.target = '_blank';
+    link.rel = 'noopener';
+    link.title = 'Otwórz w pełnym rozmiarze';
+    img.style.cursor = 'zoom-in';
+    link.appendChild(img);
+    return link;
+  }
+  return img;
 }
 
 export function safeDisplayImageSrc(raw) {
@@ -2696,7 +2721,7 @@ export function addMessage(role, content, modelName, metadata) {
             }
             const screenshotSrc = safeToolScreenshotSrc(ev.screenshot);
             if (screenshotSrc) {
-              outHtml += `<details class="agent-tool-output"><summary>Screenshot</summary><img src="${esc(screenshotSrc)}" style="max-width:100%;border-radius:6px;margin-top:6px;border:1px solid var(--border)" /></details>`;
+              outHtml += toolScreenshotElement(screenshotSrc).outerHTML;
             }
             // File-write/edit diff (persisted in the tool event) \u2014 re-render it
             // so it survives reload, matching the live stream.
@@ -3107,6 +3132,7 @@ const chatRenderer = {
   stripToolBlocks,
   copyMessageText,
   safeToolScreenshotSrc,
+  toolScreenshotElement,
   safeDisplayImageSrc,
   removeAskUserCards,
   renderAskUserCard,
