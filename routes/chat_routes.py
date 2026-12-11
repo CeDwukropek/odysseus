@@ -760,6 +760,16 @@ def _set_user_time_from_request(request: Request) -> None:
         pass
 
 
+def answer_push_text(waiting, name):
+    """(title, body) of the push sent when a run ends; a run paused for the user says what it needs."""
+    waiting = waiting or {}
+    if waiting.get("kind") == "tool_approval":
+        return "Odysseus czeka na Twoją zgodę", f"Narzędzie: {waiting.get('tool') or '?'} · {name}"
+    if waiting.get("kind") == "question":
+        return "Odysseus ma pytanie", waiting.get("question") or name
+    return "Odpowiedź gotowa", name
+
+
 def setup_chat_routes(
     session_manager,
     chat_handler,
@@ -985,8 +995,9 @@ def setup_chat_routes(
                 sess = session_manager.get_session(session_id)
             except Exception:  # deleted meanwhile: still say the answer is ready
                 sess = None
-            web_push.send("Odpowiedź gotowa", getattr(sess, "name", "") or "Rozmowa w Odysseusie",
-                          f"/#{session_id}", f"chat-{session_id}")
+            name = getattr(sess, "name", "") or "Rozmowa w Odysseusie"
+            title, body = answer_push_text(agent_runs.awaiting_user(session_id), name)
+            web_push.send(title, body, f"/#{session_id}", f"chat-{session_id}")
         return push
 
     @router.post("/api/chat/warmup")
@@ -2706,7 +2717,7 @@ def setup_chat_routes(
         rec = _active_streams.get(session_id)
         if rec is None:
             if agent_runs.is_active(session_id):
-                return {"status": "streaming", "detached": True}
+                return {"status": "streaming", "detached": True, **(agent_runs.get_run_status(session_id) or {})}
             raise HTTPException(404, "No active stream for this session")
         return rec
 

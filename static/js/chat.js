@@ -1509,6 +1509,7 @@ import { loadPanel } from './panels.js';
     let finalMeta = null;
     let _canonicalTerminalSaved = false;
     let spinner = null;
+    const _mainRunTicker = _runStatusTicker(() => spinner);
     let timedOut = false;
     let processingProbeTimer = null;
     let processingProbeAbort = null;
@@ -2872,6 +2873,14 @@ import { loadPanel } from './panels.js';
                 clearResponseTimeout();
                 clearProcessingProbe();
                 clearFirstTokenWaitTimers();
+              }
+              if (json.type === 'run_status') {
+                // The server says the run is alive: a long cold start must not trip the client
+                // timeout, which would stop the run on the server.
+                clearResponseTimeout();
+                clearFirstTokenWaitTimers();
+                if (!_isBg) _mainRunTicker.update(json);
+                continue;
               }
               if (json.type === 'generated_image') {
                 _rememberGeneratedImage(json);
@@ -4530,6 +4539,7 @@ import { loadPanel } from './panels.js';
         }
       }
     } finally {
+      _mainRunTicker.stop();
       _cancelLiveThinkingWork();
       clearResponseTimeout();
       clearProcessingProbe();
@@ -4736,6 +4746,35 @@ import { loadPanel } from './panels.js';
   // reattach tried at once failed too: "Connection lost" or "Failed to fetch" while the run kept going
   // on the server, and a "Continue" sent then cancelled that run. Wait until the page is visible and
   // online, then retry a few times; a run that finished meanwhile is shown from saved history.
+  // "Something is happening" line: phase + elapsed from the server's run_status (every ~10 s while the
+  // run is quiet), ticking locally every second so a minutes-long cold start never looks frozen.
+  function _formatElapsed(sec) {
+    const v = Math.max(0, Math.floor(sec));
+    return Math.floor(v / 60) + ':' + String(v % 60).padStart(2, '0');
+  }
+  function _runStatusText(st, elapsed) {
+    const t = _formatElapsed(elapsed);
+    if (st.phase === 'tool') return `Running ${st.tool || 'a tool'} · ${t}`;
+    if (st.phase === 'thinking') return `Model is thinking · ${t}`;
+    if (st.phase === 'writing') return `Writing the answer · ${t}`;
+    return elapsed >= 45
+      ? `Waiting for the model (a cold start of the PC can take ~5 min) · ${t}`
+      : `Waiting for the model · ${t}`;
+  }
+  function _runStatusTicker(spinnerRef) {
+    let st = null, base = 0, at = 0, id = null;
+    const stop = () => { if (id) clearInterval(id); id = null; };
+    const paint = () => {
+      const sp = spinnerRef();
+      if (!st || !sp || !sp.element) { stop(); return; }  // spinner gone: the next update restarts us
+      sp.updateMessage(_runStatusText(st, base + (Date.now() - at) / 1000));
+    };
+    return {
+      update(next) { st = next; base = next.elapsed || 0; at = Date.now(); paint(); if (!id && st) id = setInterval(paint, 1000); },
+      stop,
+    };
+  }
+
   function _whenForeground() {
     const ready = () => document.visibilityState === 'visible' && navigator.onLine !== false;
     if (ready()) return Promise.resolve();
@@ -4751,10 +4790,25 @@ import { loadPanel } from './panels.js';
     });
   }
 
+  function _showReconnectStatus(holder, text) {
+    const body = holder && holder.isConnected && holder.querySelector('.body');
+    if (!body) return;
+    let line = body.querySelector('.reconnect-status');
+    if (!line) {
+      line = document.createElement('div');
+      line.className = 'reconnect-status';
+      line.style.cssText = 'opacity:0.75;font-style:italic;padding:4px 0;';
+      body.appendChild(line);
+    }
+    line.textContent = text;
+  }
+
   async function _resumeWhenBack(sessionId, holder) {
     if (!sessionId) return false;
-    for (const delay of [1500, 4000, 8000]) {
+    const delays = [1500, 4000, 8000];
+    for (const [i, delay] of delays.entries()) {
       await _whenForeground();
+      _showReconnectStatus(holder, `Reconnecting to the response still running on the server… (attempt ${i + 1} of ${delays.length})`);
       await new Promise((r) => setTimeout(r, delay));
       // Never attach the recovery reader to a conversation the user has left.
       if (sessionModule.getCurrentSessionId() !== sessionId) return true;
@@ -5030,7 +5084,9 @@ import { loadPanel } from './panels.js';
     // Plain text replies can be finalized in place without a reload.
     let rich = false;
 
+    const _resumeTicker = _runStatusTicker(() => spinner);
     const cleanup = () => {
+      _resumeTicker.stop();
       try { spinner.destroy(); } catch (_) {}
       _resumingStreams.delete(sessionId);
     };
@@ -5072,6 +5128,7 @@ import { loadPanel } from './panels.js';
           }
           let json;
           try { json = JSON.parse(payload); } catch (_) { continue; }
+          if (json.type === 'run_status') { _resumeTicker.update(json); continue; }
           if (eventIsError) {
             replayError = createTerminalStreamError(json);
           } else if (json.delta) {
@@ -5261,10 +5318,23 @@ import { loadPanel } from './panels.js';
       box.appendChild(holder);
       uiModule.scrollHistory();
 
+      // Show what the run is doing (phase + elapsed) instead of a bare spinner.
+      var bgTicker = _runStatusTicker(function() { return spinner; });
+      var pollStatus = function() {
+        fetch(`${API_BASE}/api/chat/stream_status/${sessionId}`)
+          .then(function(r) { return r.ok ? r.json() : null; })
+          .then(function(st) { if (st && st.phase) bgTicker.update(st); })
+          .catch(function() {});
+      };
+      pollStatus();
+      var statusPollId = setInterval(pollStatus, 5000);
+
       // Poll map until stream finishes, then reload history
       var pollId = setInterval(function() {
         if (sessionModule.getCurrentSessionId() !== sessionId) {
           clearInterval(pollId);
+          clearInterval(statusPollId);
+          bgTicker.stop();
           spinner.destroy();
           if (holder.parentNode) holder.remove();
           return;
@@ -5276,6 +5346,8 @@ import { loadPanel } from './panels.js';
         }
         if (!curPoll || curPoll.status !== 'running') {
           clearInterval(pollId);
+          clearInterval(statusPollId);
+          bgTicker.stop();
           spinner.destroy();
           if (holder.parentNode) holder.remove(); // Remove entire holder, not just spinner
           _backgroundStreams.delete(sessionId);

@@ -17,6 +17,7 @@ close / navigation / refresh). It does NOT survive a server restart.
 import asyncio
 import json
 import logging
+import time
 import uuid
 from typing import AsyncGenerator, Callable, Dict, Optional
 
@@ -24,7 +25,8 @@ logger = logging.getLogger(__name__)
 
 
 class _Run:
-    __slots__ = ("buffer", "subscribers", "status", "task", "evict_task", "run_id")
+    __slots__ = ("buffer", "subscribers", "status", "task", "evict_task", "run_id", "started_at", "phase", "tool",
+                 "awaiting")
 
     def __init__(self) -> None:
         self.buffer: list = []          # ordered SSE event strings (replay log)
@@ -35,6 +37,12 @@ class _Run:
         # Stable across every subscription/replay of this exact detached run.
         # The browser uses it to make local cost accounting replay-idempotent.
         self.run_id: str = uuid.uuid4().hex
+        # What the run is doing, for the "something is happening" line in the UI (see run_status()).
+        self.started_at: float = time.time()
+        self.phase: str = "waiting"   # waiting (for the model) | thinking | tool | writing
+        self.tool: Optional[str] = None
+        # Set when the run ended waiting for the user: {"kind": "tool_approval"|"question", ...}
+        self.awaiting: Optional[dict] = None
 
 
 _RUNS: Dict[str, _Run] = {}
@@ -44,10 +52,49 @@ _RUNS: Dict[str, _Run] = {}
 # replay the result. After this, the run is evicted to bound memory — without
 # it, every session that ever streamed kept its entire event log forever.
 _EVICT_GRACE_S = 180
+_HEARTBEAT_S = 10.0  # quiet-run status/keepalive interval
+
+
+def _track_phase(run: _Run, ev: str) -> None:
+    if not ev.startswith("data: {"):
+        return
+    try:
+        data = json.loads(ev[6:])
+    except ValueError:
+        return
+    kind = data.get("type")
+    if kind == "tool_start":
+        run.phase, run.tool = "tool", data.get("tool") or data.get("name")
+    elif kind in ("tool_output", "agent_step"):
+        if kind == "tool_output" and isinstance(data.get("ask_user"), dict):
+            ask = data["ask_user"]
+            run.awaiting = ({"kind": "tool_approval", "tool": data.get("tool")} if ask.get("kind") == "tool_approval"
+                            else {"kind": "question", "question": str(ask.get("question") or "")[:200]})
+        run.phase, run.tool = "waiting", None
+    elif data.get("delta"):
+        run.phase, run.tool = ("thinking" if data.get("thinking") else "writing"), None
+
+
+def run_status(run: _Run) -> dict:
+    return {"type": "run_status", "phase": run.phase, "tool": run.tool,
+            "elapsed": int(time.time() - run.started_at)}
+
+
+def awaiting_user(session_id: str) -> Optional[dict]:
+    """What the session's latest run is waiting for from the user (tool approval or a question), if anything."""
+    r = _RUNS.get(session_id)
+    return r.awaiting if r else None
+
+
+def get_run_status(session_id: str) -> Optional[dict]:
+    """Phase and elapsed seconds of the session's running run, or None."""
+    r = _RUNS.get(session_id)
+    return run_status(r) if r and r.status == "running" else None
 
 
 def _publish(run: _Run, ev: str) -> None:
     """Append one SSE event and fan it out to every live subscriber."""
+    _track_phase(run, ev)
     run.buffer.append(ev)
     seq = len(run.buffer) - 1
     for q in list(run.subscribers):
@@ -240,15 +287,15 @@ async def subscribe(
         heartbeat_idx = 0
         while True:
             try:
-                seq, ev = await asyncio.wait_for(q.get(), timeout=10.0)
+                seq, ev = await asyncio.wait_for(q.get(), timeout=_HEARTBEAT_S)
             except asyncio.TimeoutError:
                 # Keep slow local models/proxies alive while they prefill before
-                # the first token. SSE comments are ignored by the UI but reset
-                # browser/proxy idle timers, which prevents "empty response"
-                # disconnects on llama.cpp first-token latencies of 30s+.
+                # the first token, and tell the UI what is going on: a cold start
+                # (PC waking, model loading) can be minutes of silence otherwise.
+                # Not buffered, so a replay never shows a stale status.
                 if run.status == "running":
                     heartbeat_idx += 1
-                    yield f": heartbeat {heartbeat_idx}\n\n"
+                    yield f"data: {json.dumps(run_status(run))}\n\n"
                     continue
                 seq, ev = (None, None)
             if seq is None:            # end sentinel

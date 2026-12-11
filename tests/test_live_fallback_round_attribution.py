@@ -16,7 +16,9 @@ def _resume_function_source():
     body = CHAT_JS.split("export async function resumeStream", 1)[1].split(
         "export function checkBackgroundStream", 1
     )[0]
-    return "async function resumeStream" + body.rstrip()
+    # resumeStream shows the run status through these helpers (see _runStatusTicker in chat.js).
+    helpers = CHAT_JS[CHAT_JS.index("  function _formatElapsed(sec)"):CHAT_JS.index("  function _whenForeground()")]
+    return helpers + "\nasync function resumeStream" + body.rstrip()
 
 
 def _run_node(source):
