@@ -4391,7 +4391,7 @@ import { loadPanel } from './panels.js';
           }
 
           if (abortReason === 'recovery') {
-            const recoveryMsg = 'Streaming was interrupted after the tab went inactive. Partial output was preserved.';
+            const recoveryMsg = 'Reconnecting to the response that is still running on the server…';
             if (holder && !accumulated) {
               holder.querySelector('.body').innerHTML =
                 `<div style="color: var(--color-error); font-style: italic; padding: 4px 0;">[${recoveryMsg}]</div>`;
@@ -4723,17 +4723,51 @@ import { loadPanel } from './panels.js';
     // The server run is detached and keeps its exact pinned model/tool state.
     // Reconnect to that run instead of submitting a new user turn, which would
     // cancel it, retry the selected model, and risk duplicating side effects.
-    setTimeout(async () => {
-      // The stream that died may not be the chat the user is now looking at —
-      // never attach the recovery reader to the wrong conversation.
-      if (sessionId && sessionModule.getCurrentSessionId() !== sessionId) return;
-      const resumed = await resumeStream(sessionId, holder || null);
+    _resumeWhenBack(sessionId, holder || null).then((resumed) => {
       if (!resumed && holder && holder.isConnected) {
         const body = holder.querySelector('.body');
         if (body) typewriterInto(body, 'Connection lost. The existing run could not be resumed.');
       }
-    }, 200);
+    });
     return true;
+  }
+
+  // A phone in the background (or just back, before Tailscale reconnects) fails every fetch, so a
+  // reattach tried at once failed too: "Connection lost" or "Failed to fetch" while the run kept going
+  // on the server, and a "Continue" sent then cancelled that run. Wait until the page is visible and
+  // online, then retry a few times; a run that finished meanwhile is shown from saved history.
+  function _whenForeground() {
+    const ready = () => document.visibilityState === 'visible' && navigator.onLine !== false;
+    if (ready()) return Promise.resolve();
+    return new Promise((resolve) => {
+      const check = () => {
+        if (!ready()) return;
+        document.removeEventListener('visibilitychange', check);
+        window.removeEventListener('online', check);
+        resolve();
+      };
+      document.addEventListener('visibilitychange', check);
+      window.addEventListener('online', check);
+    });
+  }
+
+  async function _resumeWhenBack(sessionId, holder) {
+    if (!sessionId) return false;
+    for (const delay of [1500, 4000, 8000]) {
+      await _whenForeground();
+      await new Promise((r) => setTimeout(r, delay));
+      // Never attach the recovery reader to a conversation the user has left.
+      if (sessionModule.getCurrentSessionId() !== sessionId) return true;
+      if (await resumeStream(sessionId, holder)) return true;
+      try {
+        const st = await fetch(`${API_BASE}/api/chat/stream_status/${sessionId}`);
+        if (st.status === 404) {  // nothing running any more: the answer is saved, show it
+          await sessionModule.selectSession(sessionId, { showLoading: false });
+          return true;
+        }
+      } catch (_) { /* still offline: next attempt */ }
+    }
+    return false;
   }
 
   function _removeStallBanner() {
@@ -5456,6 +5490,13 @@ import { loadPanel } from './panels.js';
         updateSubmitButton('idle', _submitBtn);
         var _msgInput = document.getElementById('message');
         if (_msgInput) _msgInput.disabled = false;
+
+        // The run is detached and still going on the server: reattach to it (replays from the start
+        // into a fresh bubble) instead of leaving a dead one that invites a run-cancelling "Continue".
+        try {
+          const sid = sessionModule && sessionModule.getCurrentSessionId && sessionModule.getCurrentSessionId();
+          if (sid) _resumeWhenBack(sid, stillActive.holder || null);
+        } catch (_) {}
       }, 2000); // 2 second grace period
     });
 

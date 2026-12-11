@@ -89,7 +89,9 @@ def test_connection_recovery_resumes_detached_run_without_resubmitting_selected_
         "function _removeStallBanner", 1
     )[0]
 
-    assert "await resumeStream(sessionId, holder || null)" in recovery
+    assert "_resumeWhenBack(sessionId, holder || null)" in recovery
+    assert "await resumeStream(sessionId, holder)" in recovery  # inside _resumeWhenBack
+    assert "await _whenForeground()" in recovery  # not while the page is hidden/offline
     assert "/api/chat_stream" not in recovery
     assert ".click()" not in recovery
     assert "_pendingContinue" not in recovery
