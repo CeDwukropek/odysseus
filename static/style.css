@@ -16395,6 +16395,15 @@ body.right-dock-active .chat-container,
 body.right-dock-active:not(.email-doc-split-active) .doc-editor-pane {
   margin-right: var(--right-dock-w, 0px);
 }
+/* Windows snapped to a side zone by tileManager (left-half / right-half) reserve
+   the strip they cover, like an edge-docked panel (upstream PR #7290). */
+body.tile-right-dock .chat-container,
+body.tile-right-dock:not(.email-doc-split-active) .doc-editor-pane {
+  margin-right: var(--tile-right-w, 0px);
+}
+body.tile-left-dock:not(.email-doc-split-active) .chat-container {
+  margin-left: var(--tile-left-w, 0px);
+}
 .modal.modal-right-docked {
   align-items: stretch;
   justify-content: flex-end;
