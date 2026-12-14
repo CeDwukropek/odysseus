@@ -37327,6 +37327,12 @@ body.notes-mobile-mode.notes-drag-mode .note-card-pin.active {
 
 /* Quick-add bar: natural-language event creation. Sits directly under
    the toolbar; focused with `Q`; opens the bespoke form pre-filled. */
+.cal-email-proposals { margin: 4px 0 8px; padding: 6px 10px; border: 1px solid var(--border); border-left: 3px solid var(--accent, var(--red)); border-radius: 6px; font-size: 12px; }
+.cal-email-proposals-title { font-weight: 600; opacity: 0.8; margin-bottom: 4px; }
+.cal-email-proposal { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 4px; }
+.cal-email-proposal > span { flex: 1 1 220px; min-width: 0; }
+.cal-email-proposal-src { display: block; font-size: 11px; opacity: 0.6; overflow-wrap: anywhere; }
+.cal-email-proposal .cal-btn { font-size: 11px; padding: 2px 8px; }
 .cal-quickadd-row {
   display: flex;
   align-items: center;

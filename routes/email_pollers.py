@@ -656,6 +656,7 @@ async def _auto_summarize_pass_single(days_back: int = 1, account_id: str | None
         _summaries_created = 0
         _summary_failed = 0
         _events_created = 0
+        _cal_proposals = 0
         _replies_drafted = 0
         _reply_failed = 0
         _away_replies_sent = 0
@@ -960,6 +961,18 @@ async def _auto_summarize_pass_single(days_back: int = 1, account_id: str | None
                                 logger.info(f"[cal-extract] parsed {len(ops)} op(s)")
                                 if isinstance(ops, list) and ops:
                                     from src.tool_implementations import do_manage_calendar
+                                    _propose_cal = (settings.get("email_calendar_mode") or "auto") == "propose"
+                                    _old_events = {e.get("uid"): e for e in _existing_summary if isinstance(e, dict)}
+
+                                    async def _cal_do(args: dict):
+                                        nonlocal _cal_proposals
+                                        if not _propose_cal:
+                                            return await do_manage_calendar(json.dumps(args), owner=_acct_owner)
+                                        from src.email_calendar_proposals import describe, propose
+                                        propose(_acct_owner, args, describe(args, _old_events), f"{subject} — {sender}")
+                                        _cal_proposals += 1
+                                        return {"exit_code": 0, "proposed": True}
+
                                     for op in ops[:3]:
                                         action = (op.get("action") or "").lower()
                                         if action == "noop":
@@ -968,7 +981,7 @@ async def _auto_summarize_pass_single(days_back: int = 1, account_id: str | None
                                             cuid = op.get("uid")
                                             if not cuid:
                                                 continue
-                                            r = await do_manage_calendar(json.dumps({"action": "delete_event", "uid": cuid}), owner=_acct_owner)
+                                            r = await _cal_do({"action": "delete_event", "uid": cuid})
                                             if r.get("exit_code", 0) == 0:
                                                 logger.info(f"[cal-extract] Cancelled event uid={cuid}")
                                                 _cal_run_count += 1
@@ -983,7 +996,7 @@ async def _auto_summarize_pass_single(days_back: int = 1, account_id: str | None
                                             if op.get("title"): args["summary"] = op["title"]
                                             if op.get("description"):
                                                 args["description"] = f"[Updated from email] {op['description']} (from: {sender})"
-                                            r = await do_manage_calendar(json.dumps(args), owner=_acct_owner)
+                                            r = await _cal_do(args)
                                             if r.get("exit_code", 0) == 0:
                                                 logger.info(f"[cal-extract] Updated event uid={cuid} → {op.get('title')} {op['date']}")
                                                 if cuid and cuid not in _cal_event_uids:
@@ -1058,7 +1071,7 @@ async def _auto_summarize_pass_single(days_back: int = 1, account_id: str | None
                                                     _desc_parts.append(_lnk)
                                             except Exception:
                                                 pass
-                                            cal_args = json.dumps({
+                                            cal_args = {
                                                 "action": "create_event",
                                                 "summary": op["title"],
                                                 "dtstart": op["date"],
@@ -1066,8 +1079,8 @@ async def _auto_summarize_pass_single(days_back: int = 1, account_id: str | None
                                                 "all_day": _all_day,
                                                 "location": _loc,
                                                 "description": "\n\n".join(filter(None, _desc_parts)),
-                                            })
-                                            r = await do_manage_calendar(cal_args, owner=_acct_owner)
+                                            }
+                                            r = await _cal_do(cal_args)
                                             if r.get("exit_code", 0) == 0:
                                                 logger.info(f"[cal-extract] Created event: {op['title']} on {op['date']}")
                                                 _created_uid = (r.get("uid") or "").strip()
@@ -1076,7 +1089,7 @@ async def _auto_summarize_pass_single(days_back: int = 1, account_id: str | None
                                                 _events_created += 1
                                                 _cal_run_count += 1
                                             else:
-                                                logger.warning(f"[cal-extract] create failed: {r.get('error')} args={cal_args[:200]}")
+                                                logger.warning(f"[cal-extract] create failed: {r.get('error')} args={str(cal_args)[:200]}")
                             except Exception as je:
                                 logger.warning(f"[cal-extract] JSON parse failed: {je} on raw={cal_extract[:200]!r}")
                         else:
@@ -1358,7 +1371,9 @@ async def _auto_summarize_pass_single(days_back: int = 1, account_id: str | None
             parts.append(f"{too_short} too short to process")
         if no_msgid:
             parts.append(f"{no_msgid} missing Message-ID")
-        if _events_created:
+        if _cal_proposals:
+            parts.append(f"proposed {_cal_proposals} calendar change(s) — accept them in the calendar")
+        elif _events_created:
             parts.append(f"created {_events_created} calendar event(s)")
         if processed == 0 and already_cached == 0 and too_short == 0:
             parts.append("nothing to do")

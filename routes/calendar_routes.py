@@ -1149,6 +1149,30 @@ def setup_calendar_routes(upload_handler=None) -> APIRouter:
         owner = _require_user(request)
         return await _wieik_call(wieik_sync.reject_proposal, owner, _proposal_id(proposal_id))
 
+    # Calendar changes the email agent found (email_calendar_mode = "propose").
+    def _email_proposal_id(value):
+        if not re.fullmatch(r"[0-9a-f]{12}", value or ""):
+            raise HTTPException(422, "Nieprawidłowy identyfikator propozycji.")
+        return value
+
+    @router.get("/email/proposals")
+    async def email_proposals(request: Request):
+        from src.email_calendar_proposals import list_pending
+        return {"proposals": list_pending(_require_user(request))}
+
+    @router.post("/email/proposals/{proposal_id}/{verdict}")
+    async def email_proposal_verdict(request: Request, proposal_id: str, verdict: str):
+        from src.email_calendar_proposals import resolve
+        if verdict not in ("confirm", "reject"):
+            raise HTTPException(404)
+        try:
+            result = await resolve(_require_user(request), _email_proposal_id(proposal_id), verdict == "confirm")
+        except KeyError:
+            raise HTTPException(404, "Propozycja już rozpatrzona albo nie istnieje.")
+        if not result["ok"]:
+            raise HTTPException(502, result["error"])
+        return result
+
     @router.get("/wieik/cancelled")
     async def wieik_cancelled(request: Request):
         owner = _require_user(request)
