@@ -44,3 +44,20 @@ export function linePath(points, value, { w, h, max, t0, t1, maxGap = 1800 }) {
   }
   return d;
 }
+
+/** pc-power /energy -> this month's remote sessions per source, and the eWeLink quota with a month-end projection. */
+export function energySummary(e, now = new Date()) {
+  const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime() / 1000;
+  const bySource = {};
+  let wh = 0;
+  for (const s of (e.sessions || []).filter((x) => x.start >= monthStart)) {
+    const b = (bySource[s.by] ||= { n: 0, wh: 0, min: 0 });
+    b.n += 1; b.wh += s.wh || 0; b.min += (s.end - s.start) / 60; wh += s.wh || 0;
+  }
+  const used = e.calls?.[month] || 0, limit = e.call_limit || 50000;
+  const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+  const elapsedDays = now.getDate() - 1 + (now.getHours() * 60 + now.getMinutes()) / 1440;
+  const projected = elapsedDays > 0.5 ? Math.round((used / elapsedDays) * daysInMonth) : null;
+  return { bySource, remoteWh: wh, sessions: Object.values(bySource).reduce((a, b) => a + b.n, 0), calls: { used, limit, left: Math.max(0, limit - used), projected } };
+}

@@ -38,6 +38,8 @@ def upstream(request, *, running_backup=False, gpu_down=False, processes=(), hol
         if gpu_down:
             raise httpx.ReadTimeout("slow")
         return httpx.Response(200, json={"up": True, "gpus": [{"util": 90}], "processes": list(processes)})
+    if host == "pc-power" and path == "/energy":
+        return httpx.Response(200, json={"month_kwh": 6.25, "sessions": [], "calls": {}})
     if host == "pc-power" and request.method == "POST":
         return httpx.Response(202, json={"state": "running", "op": path.strip("/")})
     if path == "/api":
@@ -61,7 +63,15 @@ def test_pc_state_merges_power_gpu_and_backup(monkeypatch):
     assert body["power"]["watts"] == 120.5
     assert body["gpu"]["processes"][0]["cmdline"] == "python train.py"
     assert body["backup_running"] is True
+    assert body["energy"]["month_kwh"] == 6.25
     assert "queue" not in body
+
+
+def test_power_on_from_the_window_is_tagged_for_energy_stats(monkeypatch):
+    seen = []
+    client, _ = make_client(monkeypatch, lambda r: (seen.append(r.headers.get("x-pc-client")), upstream(r))[1])
+    assert client.post("/api/server-panels/pc/on").status_code == 200
+    assert seen == ["panel"]
 
 
 def test_slow_gpu_readout_does_not_blank_power(monkeypatch):

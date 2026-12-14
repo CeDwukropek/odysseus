@@ -43,3 +43,25 @@ test('linePath scales into the box and breaks the line on gaps', () => {
   assert.equal(linePath(pts, (p) => p.v, { w: 100, h: 10, max: 100, t0: 0, t1: 6000 }), 'M0.0,10.0L10.0,5.0M100.0,0.0');
   assert.equal(linePath([{ t: 0, v: 500 }], (p) => p.v, { w: 1, h: 10, max: 100, t0: 0, t1: 0 }), 'M0.0,0.0');
 });
+
+import { energySummary } from '../static/js/serverPanels/logic.js';
+
+test('energySummary groups this month by source and projects the eWeLink quota', () => {
+  const now = new Date(2026, 11, 15, 12, 0);
+  const t = (d, h) => new Date(2026, 11, d, h).getTime() / 1000;
+  const e = {
+    sessions: [
+      { by: 'email', start: t(14, 3), end: t(14, 3) + 900, wh: 30 },
+      { by: 'email', start: t(15, 3), end: t(15, 3) + 600, wh: 20 },
+      { by: 'czat', start: t(15, 9), end: t(15, 10), wh: null },
+      { by: 'email', start: new Date(2026, 10, 30).getTime() / 1000, end: 0, wh: 999 },  // last month
+    ],
+    calls: { '2026-12': 1450 }, call_limit: 50000,
+  };
+  const s = energySummary(e, now);
+  assert.deepEqual(s.bySource.email, { n: 2, wh: 50, min: 25 });
+  assert.equal(s.bySource.czat.wh, 0);
+  assert.equal(s.remoteWh, 50);
+  assert.equal(s.sessions, 3);
+  assert.deepEqual(s.calls, { used: 1450, limit: 50000, left: 48550, projected: 3100 });
+});

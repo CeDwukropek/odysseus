@@ -41878,6 +41878,8 @@ body.settings-sidebar-resize-active {
 .srv-chart { border: 1px solid var(--border); border-radius: 8px; background: var(--panel); padding: 8px 12px 6px; margin-bottom: 8px; }
 .srv-chart-head, .srv-chart-axis { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; }
 .srv-chart-head span + span, .srv-chart-axis { opacity: .6; font-variant-numeric: tabular-nums; }
+.srv-energy { display: flex; flex-direction: column; gap: 6px; }
+.srv-sub { font-size: 12px; font-weight: 600; opacity: .7; margin-top: 4px; }
 .srv-chart-note { font-size: 12px; opacity: .6; margin-top: 2px; }
 .srv-chart-plot { position: relative; height: 90px; margin: 6px 0 4px; touch-action: pan-y; }
 .srv-chart-plot svg { width: 100%; height: 100%; display: block; overflow: visible; }

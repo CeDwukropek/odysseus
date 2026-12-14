@@ -49,14 +49,14 @@ def busy_reason(power, gpu, backup, now=None):
 def setup_server_panels_routes(transport=None):
     router = APIRouter(prefix="/api/server-panels", tags=["server-panels"])
 
-    async def call(name, method, path, json=None):
+    async def call(name, method, path, json=None, headers=None):
         base, token = _upstreams()[name]
         if not token:
             return {"error": f"Brak tokenu dla usługi {name} w konfiguracji Odysseusa."}
         try:
             async with httpx.AsyncClient(timeout=TIMEOUT, transport=transport) as client:
                 r = await client.request(method, base.rstrip("/") + path, json=json,
-                                         headers={"Authorization": f"Bearer {token}"})
+                                         headers={"Authorization": f"Bearer {token}", **(headers or {})})
         except httpx.HTTPError as exc:
             return {"error": f"Usługa {name} nie odpowiada ({type(exc).__name__})."}
         try:
@@ -87,10 +87,11 @@ def setup_server_panels_routes(transport=None):
     @router.get("/pc")
     async def pc_state(request: Request):
         require_admin(request)
-        power, gpu, backup = await asyncio.gather(
-            call("power", "GET", "/status"), call("power", "GET", "/gpu"), call("backup", "GET", "/api"))
+        power, gpu, backup, energy = await asyncio.gather(
+            call("power", "GET", "/status"), call("power", "GET", "/gpu"), call("backup", "GET", "/api"),
+            call("power", "GET", "/energy"))  # cached plug reading: no extra eWeLink calls
         backup_running = bool(isinstance(backup, dict) and backup.get("running"))
-        return {"power": power, "gpu": gpu, "backup_running": backup_running}
+        return {"power": power, "gpu": gpu, "backup_running": backup_running, "energy": energy}
 
     @router.post("/pc/{action}")
     async def pc_power(action: str, request: Request, body: HoldRequest | None = None, force: bool = False):
@@ -105,7 +106,8 @@ def setup_server_panels_routes(transport=None):
             if reason:
                 raise HTTPException(status_code=409, detail=f"{reason} Wyłączenie to przerwie.")
         payload = {"minutes": (body or HoldRequest()).minutes} if action == "hold" else None
-        result = await call("power", "POST", f"/{action}", json=payload)
+        # X-PC-Client: the energy stats count this wake under "button in the window"
+        result = await call("power", "POST", f"/{action}", json=payload, headers={"X-PC-Client": "panel"})
         if isinstance(result, dict) and result.get("status") == 409:
             raise HTTPException(status_code=409, detail="PC jest właśnie włączany albo wyłączany.")
         return _raise_on_error(result)

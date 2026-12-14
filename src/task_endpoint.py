@@ -94,7 +94,7 @@ async def wake_email_model(owner=None, progress_cb=None, wait_s=480):
                 if progress_cb:
                     progress_cb("Waking the GPU PC for the email model…")
                 if not st.get("pc_up"):
-                    await client.post(f"{pp}/on", headers=auth)  # 409 = power job already running
+                    await client.post(f"{pp}/on", headers={**auth, "X-PC-Client": "email"})  # 409 = power job already running
             await asyncio.sleep(5)
     raise RuntimeError(f"GPU PC / LM Studio not up after {wait_s // 60} min; email model unavailable")
 
