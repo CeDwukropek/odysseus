@@ -898,7 +898,8 @@ async def _auto_summarize_pass_single(days_back: int = 1, account_id: str | None
                                     '  "action": "create" | "update" | "cancel" | "noop"\n'
                                     '  "uid": (only for update/cancel — use a uid from EXISTING_EVENTS below)\n'
                                     '  "title": short descriptive title with WHO or WHAT (e.g. "Call with Sam", "Flight to Berlin", "Hotel check-in", "Dinner reservation")\n'
-                                    '  "date": ISO 8601 like "2026-04-25T14:00:00" (best guess if vague)\n'
+                                    '  "date": ISO 8601 local time like "2026-04-25T14:00:00", taken from the email CONTENT; '
+                                    'date-only "2026-04-25" when no time is stated. NEVER use the email\'s sent/received time.\n'
                                     '  "end_date": ISO 8601 or null\n'
                                     '  "location": the MOST useful location — see types below.\n'
                                     '  "description": 2-5 lines with context. Always include identifiers that will help the user later.\n\n'
@@ -909,7 +910,6 @@ async def _auto_summarize_pass_single(days_back: int = 1, account_id: str | None
                                     "- Restaurant/venue: the physical address if known, else the name.\n"
                                     "- Train/bus: the station name.\n"
                                     "- Medical/dental: the clinic name + address.\n"
-                                    "- Delivery: leave blank or 'Home address'.\n"
                                     "- If no clear location, leave blank.\n\n"
                                     "DESCRIPTION by event type — always preserve verbatim:\n"
                                     "- Virtual meeting: meeting ID, passcode, phone dial-in.\n"
@@ -919,12 +919,16 @@ async def _auto_summarize_pass_single(days_back: int = 1, account_id: str | None
                                     "- Train/bus: carrier, reservation code, platform, seat/car.\n"
                                     "- Medical: doctor name, clinic phone, insurance details, prep notes.\n"
                                     "- Concert/show: ticket URL, venue, seat, performer.\n"
-                                    "- Delivery: tracking number, carrier name, tracking URL.\n\n"
+                                    "\n"
                                     "Rules:\n"
                                     "- If the email confirms / changes time of an event already in EXISTING_EVENTS, return action=update with that event's uid.\n"
                                     "- If the email cancels a known event, return action=cancel with the uid.\n"
                                     "- Otherwise, action=create with full details.\n"
                                     "- PRESERVE identifiers (flight numbers, confirmation codes, tracking numbers, meeting IDs, passcodes, phone numbers) verbatim — do NOT paraphrase or drop them.\n"
+                                    "- NO events for parcels/shipping/delivery/pickup notices (InPost, paczkomat, Amazon, DPD, DHL, kurier), "
+                                    "order/payment confirmations, newsletters or promos — return [] for those.\n"
+                                    "- Only create events the user must attend or act on at a specific date (meetings, classes, exams, appointments, trips, deadlines).\n"
+                                    "- Write title and description in the email's language (Polish email → Polish text).\n"
                                     "- If no event-related content at all, return [].\n"
                                     "- No markdown fences, no prose, just the JSON array."
                                 )},
@@ -990,7 +994,8 @@ async def _auto_summarize_pass_single(days_back: int = 1, account_id: str | None
                                                 continue
                                             # Default duration: 1 hour if no end_date
                                             _dtend = op.get("end_date")
-                                            if not _dtend:
+                                            _all_day = len(str(op["date"])) == 10  # date-only → all-day, no invented hour
+                                            if not _dtend and not _all_day:
                                                 try:
                                                     from datetime import timedelta as _td3
                                                     _start_dt = datetime.fromisoformat(op["date"].replace("Z", ""))
@@ -1056,6 +1061,7 @@ async def _auto_summarize_pass_single(days_back: int = 1, account_id: str | None
                                                 "summary": op["title"],
                                                 "dtstart": op["date"],
                                                 "dtend": _dtend,
+                                                "all_day": _all_day,
                                                 "location": _loc,
                                                 "description": "\n\n".join(filter(None, _desc_parts)),
                                             })

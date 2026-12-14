@@ -2310,7 +2310,7 @@ async def action_check_email_urgency(owner: str, **kwargs) -> Tuple[str, bool]:
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
         STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
         AGE_CUTOFF = _dt.utcnow() - _td(days=7)
-        TRIAGE_VERSION = 10
+        TRIAGE_VERSION = 11
         CATEGORY_TAGS = {
             "bills", "receipt", "travel", "calendar", "action-needed",
         }
@@ -2724,11 +2724,6 @@ async def action_check_email_urgency(owner: str, **kwargs) -> Tuple[str, bool]:
                 # Skip uids we couldn't fetch (no subject/from/body).
                 if not item.get("subject") and not item.get("from"):
                     continue
-                verdict = _heuristic_email_verdict(item)
-                cache.setdefault("uids", {})[item["uid"]] = verdict
-                per_uid_scores[key] = verdict
-                saved_classifications += 1
-                continue
                 # ── LLM-classify. JSON-only response; bullet-proof parse.
                 llm_attempts += 1
                 prompt = (
@@ -2742,6 +2737,11 @@ async def action_check_email_urgency(owner: str, **kwargs) -> Tuple[str, bool]:
                     "Use bills for bills or debts, receipt for purchases/deliveries, travel for reservations/trips, "
                     "and calendar only when a calendar event/reminder is involved. spam=true for scams, phishing, "
                     "junk, cold sales, generic ads, or no-personal-action bulk mail.\n"
+                    "Emails may be in Polish or English; judge the meaning, not keywords.\n"
+                    "A real person writing to the user personally and expecting an answer (question, request, "
+                    "proposal, lecturer/teacher, employer, client) scores 2+. Automated mail (parcels, InPost, Amazon, "
+                    "shops, order/shipping updates, notifications, newsletters) scores 0-1 even if it says "
+                    "'action required' — 2 only for a real deadline with consequences (unpaid bill, account lockout).\n"
                     "Important: 'I'm outside', 'I am outside', 'waiting outside', 'at the door', "
                     "'locked out', or 'can't get in' means score 3 unless clearly historical.\n\n"
                     f"User's rules:\n{urgency_prompt}\n\n"
@@ -2772,6 +2772,7 @@ async def action_check_email_urgency(owner: str, **kwargs) -> Tuple[str, bool]:
                             "from": item.get("from") or "",
                             "reason": "model returned no JSON",
                         })
+                        per_uid_scores[key] = _heuristic_email_verdict(item)  # not cached → LLM retried next run
                         continue
                     obj = _json.loads(txt[s:e + 1])
                     score = int(obj.get("score", 0))
@@ -2844,6 +2845,7 @@ async def action_check_email_urgency(owner: str, **kwargs) -> Tuple[str, bool]:
                         "reason": str(e)[:120] or "classification failed",
                     })
                     logger.debug(f"urgency: LLM classify failed for {key}: {e}")
+                    per_uid_scores[key] = _heuristic_email_verdict(item)
                     continue
 
             if scan_complete:
