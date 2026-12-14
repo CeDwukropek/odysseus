@@ -342,6 +342,12 @@ def _normalize_chat_endpoint(url: str) -> str:
         return url
 
 
+# Built-in actions whose LLM calls go to the email model (see wake_email_model).
+_EMAIL_MODEL_ACTIONS = {
+    "summarize_emails", "draft_email_replies", "email_auto_translate",
+    "extract_email_events", "check_email_urgency", "learn_sender_signatures",
+}
+
 class TaskScheduler:
     def __init__(self, session_manager):
         self._session_manager = session_manager
@@ -1262,6 +1268,9 @@ class TaskScheduler:
             # through as `command` so action_cookbook_serve can json.loads it.
             elif task.action == "cookbook_serve" and task.prompt:
                 kwargs["command"] = task.prompt
+            if task.action in _EMAIL_MODEL_ACTIONS:
+                from src.task_endpoint import wake_email_model
+                await wake_email_model(task.owner, _progress)
             result, success = await action_fn(**kwargs)
             return result, success
         except TaskNoop:

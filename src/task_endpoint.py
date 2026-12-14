@@ -1,5 +1,11 @@
 """Shared resolver for background-task AI endpoints."""
 
+import asyncio
+import os
+from urllib.parse import urlparse
+
+import httpx
+
 from src.endpoint_resolver import (
     resolve_endpoint,
     resolve_utility_fallback_candidates,
@@ -60,6 +66,31 @@ def resolve_email_candidates(owner=None):
     if not (url and model):
         raise RuntimeError("email_endpoint_id is set but unavailable; not falling back to other models")
     return [(url, model, headers or {})]
+
+
+async def wake_email_model(owner=None, progress_cb=None, wait_s=480):
+    """If the email model sits on the GPU PC behind pc-power (PC_POWER_URL), power
+    the PC on and wait for LM Studio, so manual runs and any schedule just work."""
+    pp, token = os.getenv("PC_POWER_URL", ""), os.getenv("PC_POWER_TOKEN", "")
+    cands = resolve_email_candidates(owner)
+    if not (pp and token and cands and urlparse(cands[0][0]).hostname == urlparse(pp).hostname):
+        return
+    auth = {"Authorization": f"Bearer {token}"}
+    async with httpx.AsyncClient(timeout=10) as client:
+        # Hold first so auto-off can't cut the PC between boot and the first model call;
+        # during the run each proxied call counts as activity.
+        (await client.post(f"{pp}/hold", json={"minutes": 20}, headers=auth)).raise_for_status()
+        for i in range(max(1, wait_s // 5)):
+            st = (await client.get(f"{pp}/status", headers=auth)).json()
+            if st.get("lm_studio_up"):
+                return
+            if i == 0:
+                if progress_cb:
+                    progress_cb("Waking the GPU PC for the email model…")
+                if not st.get("pc_up"):
+                    await client.post(f"{pp}/on", headers=auth)  # 409 = power job already running
+            await asyncio.sleep(5)
+    raise RuntimeError(f"GPU PC / LM Studio not up after {wait_s // 60} min; email model unavailable")
 
 
 async def task_llm_call_async(
