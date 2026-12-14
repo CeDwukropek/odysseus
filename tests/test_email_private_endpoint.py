@@ -17,7 +17,7 @@ def test_unset_email_endpoint_uses_task_chain(monkeypatch):
 def test_set_email_endpoint_is_the_only_candidate(monkeypatch):
     _settings(monkeypatch, "local")
     monkeypatch.setattr(te, "resolve_endpoint", lambda *a, **k: ("http://pc/v1/chat/completions", "gemma", None))
-    assert te.resolve_email_candidates("admin") == [("http://pc/v1/chat/completions", "gemma", {})]
+    assert te.resolve_email_candidates("admin") == [("http://pc/v1/chat/completions", "gemma", {"X-PC-Client": "email"})]
 
 
 def test_set_but_unavailable_never_falls_back(monkeypatch):

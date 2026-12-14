@@ -65,7 +65,8 @@ def resolve_email_candidates(owner=None):
     url, model, headers = resolve_endpoint("email", owner=owner)
     if not (url and model):
         raise RuntimeError("email_endpoint_id is set but unavailable; not falling back to other models")
-    return [(url, model, headers or {})]
+    # pc-power tells these apart from chat, so /release never cuts a conversation
+    return [(url, model, {**(headers or {}), "X-PC-Client": "email"})]
 
 
 def _email_pc_power(owner=None):
