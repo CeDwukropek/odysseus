@@ -96,25 +96,20 @@ def _run_tile_case():
     return json.loads(proc.stdout.strip())
 
 
+# Fork: fullscreen, top half and bottom half are kept (upstream retired them);
+# side edges dock, see splitLayout.js and tests/split_layout.test.mjs.
 @pytest.mark.skipif(not _HAS_NODE, reason="node binary not on PATH")
-def test_tile_manager_uses_one_sidebar_aware_maximize_zone_for_the_whole_top_edge():
+def test_top_edge_keeps_fullscreen_maximize_and_top_half():
     zones = _run_tile_case()
 
-    maximize = {
-        "name": "maximize",
-        "rect": {"left": 4, "top": 4, "width": 1192, "height": 792},
-    }
-    assert zones["topEdge"] == maximize
-    assert zones["topStrip"] == maximize
-    assert zones["top"] == maximize
-    assert zones["topWithSidebar"] == {
-        "name": "maximize",
-        "rect": {"left": 244, "top": 4, "width": 952, "height": 792},
-    }
+    assert zones["topEdge"] == {"name": "fullscreen", "rect": {"left": 0, "top": 0, "width": 1200, "height": 800}}
+    assert zones["topStrip"] == {"name": "maximize", "rect": {"left": 4, "top": 4, "width": 1192, "height": 792}}
+    assert zones["top"] == {"name": "top-half", "rect": {"left": 4, "top": 4, "width": 1192, "height": 396}}
+    assert zones["topWithSidebar"] == {"name": "top-half", "rect": {"left": 244, "top": 4, "width": 952, "height": 396}}
 
 
 @pytest.mark.skipif(not _HAS_NODE, reason="node binary not on PATH")
-def test_tile_manager_detects_side_edges_but_ignores_the_bottom_edge():
+def test_tile_manager_detects_side_edges_and_the_bottom_edge():
     zones = _run_tile_case()
 
     assert zones["left"] == {
@@ -125,13 +120,13 @@ def test_tile_manager_detects_side_edges_but_ignores_the_bottom_edge():
         "name": "right-half",
         "rect": {"left": 600, "top": 4, "width": 596, "height": 792},
     }
-    assert zones["bottom"] is None
+    assert zones["bottom"] == {"name": "bottom-half", "rect": {"left": 4, "top": 400, "width": 1192, "height": 396}}
 
 
 @pytest.mark.skipif(not _HAS_NODE, reason="node binary not on PATH")
 def test_regular_tool_modals_are_not_limited_to_fullscreen_only():
     zones = _run_tile_case()
 
-    assert zones["memoryBottom"] is None
+    assert zones["memoryBottom"]["name"] == "bottom-half"
     assert zones["settingsTop"] is None
     assert zones["settingsRight"]["name"] == "right-half"

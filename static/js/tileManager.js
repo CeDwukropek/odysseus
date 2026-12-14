@@ -6,10 +6,13 @@
  * when the cursor is near a snap zone. On release, snaps the modal-content
  * to fill that zone with a springy animation.
  *
- * Snap zones:
- *   - top edge                    → maximize beside the active sidebar
- *   - left edge                   → left half
- *   - right edge                  → right half
+ * Snap zones (geometry in splitLayout.js, which also draws splitters and tabs):
+ *   - over top edge               → fullscreen
+ *   - top strip / top edge        → maximize / top half
+ *   - bottom edge                 → bottom half
+ *   - left/right edge             → docked side; its outer thirds and the
+ *                                   corners stack top/bottom, an occupied
+ *                                   slot gets the window as a tab
  *
  * Mobile (≤768px) is excluded — the swipe-dismiss UX takes precedence.
  *
@@ -17,7 +20,7 @@
  * the original size.
  */
 
-const EDGE_THRESHOLD_PX = 24;     // how close to an edge counts as "near"
+import { zoneAt, zoneRect, sideOf, layoutTiles, initSplitLayout, loadSizes, initMobileSplit } from './splitLayout.js';
 
 // Floor the workspace may be squeezed to before we refuse to reserve more.
 // Mirrors modalSnap's MIN_CHAT_WIDTH so both systems agree on "too narrow".
@@ -122,8 +125,7 @@ function _viewportSafeRect() {
 // time on different sides. Separate names mean each one releases only its own
 // reservation instead of clearing the other's.
 
-const _sideZoneOf = (name) =>
-  (name === 'left-half' ? 'left' : name === 'right-half' ? 'right' : null);
+const _sideZoneOf = sideOf;
 
 // Where the workspace actually begins, in viewport pixels.
 //
@@ -168,7 +170,8 @@ function _scheduleSideYield() {
   if (_yieldRaf) return;
   _yieldRaf = requestAnimationFrame(() => {
     _yieldRaf = 0;
-    try { applySideDockYield(); } catch (_) {}
+    // a window closed/minimized/reopened: re-flow its side (stack, tabs), which also re-yields
+    try { layoutTiles(); } catch (_) {}
   });
 }
 
@@ -288,23 +291,9 @@ export function applySideDockYield() {
 
 function _zoneForPointer(x, y) {
   const safe = _viewportSafeRect();
-  const W = safe.right - safe.left;
-  const H = safe.bottom - safe.top;
-
-  // The whole top-edge target means one sidebar-aware maximize state. The previous nested
-  // maximize/top-half bands made nearly identical gestures produce three
-  // different heights, including a shallow half-window and a sidebar-covering
-  // fullscreen state.
-  if (y <= safe.top + EDGE_THRESHOLD_PX)
-    return { name: 'maximize', rect: { left: safe.left, top: safe.top, width: W, height: H } };
-
-  // Symmetric side half-snaps. The safe rect starts to the right of
-  // the sidebar/rail so left-half does not cover navigation.
-  if (x <= safe.left + EDGE_THRESHOLD_PX)
-    return { name: 'left-half', rect: { left: safe.left, top: safe.top, width: W / 2, height: H } };
-  if (x >= safe.right - EDGE_THRESHOLD_PX)
-    return { name: 'right-half', rect: { left: safe.left + W / 2, top: safe.top, width: W / 2, height: H } };
-  return null;
+  const name = zoneAt(x, y, safe);
+  if (!name) return null;
+  return { name, rect: zoneRect(name, safe, loadSizes(), window.innerWidth, window.innerHeight) };
 }
 
 function _zoneForContent(content, x, y) {
@@ -314,10 +303,10 @@ function _zoneForContent(content, x, y) {
   // Settings has a dense two-column layout; the full-height sidebar-style dock
   // crushes it. Let it tile only into the normal right half, where the nav can
   // flip to top tabs via CSS when the window gets narrow.
-  if (modal && modal.id === 'settings-modal' && zone.name !== 'right-half') return null;
+  if (modal && modal.id === 'settings-modal' && sideOf(zone.name) !== 'right') return null;
   if (modal && (modal.id === 'cookbook-modal'
       || modal.id === 'theme-modal')
-      && zone.name !== 'maximize') return null;
+      && zone.name !== 'maximize' && zone.name !== 'fullscreen') return null;
   return zone;
 }
 
@@ -395,10 +384,9 @@ function _applySnap(content, rect, zoneName) {
   content.style.setProperty('margin', '0', 'important');
   content.style.setProperty('transform', 'none', 'important');
   content.dataset._tileZone = zoneName;
-  // Side zones now push the workspace aside so the chat isn't buried under
-  // the docked window. Maximize covers the whole safe rect, so it reserves
-  // nothing.
-  applySideDockYield();
+  // Re-flow every tiled window (stacking, tabs, side widths); side zones push
+  // the workspace aside via applySideDockYield at the end of the layout pass.
+  layoutTiles();
   setTimeout(() => { content.style.transition = ''; }, 250);
 }
 
@@ -417,8 +405,8 @@ function _unsnap(content) {
   if (!content.style.position) content.style.position = 'fixed';
   delete content.dataset._tilePreSnap;
   delete content.dataset._tileZone;
-  // This window is no longer occupying an edge — hand the space back.
-  applySideDockYield();
+  // This window is no longer occupying an edge — re-flow the rest and hand the space back.
+  layoutTiles();
 }
 
 function _findDragTarget(e) {
@@ -485,44 +473,12 @@ document.addEventListener('pointerup', () => {
 // Re-clamp every currently-snapped window so it keeps filling its zone after
 // the safe-rect changes (viewport resize, sidebar toggle, etc.).
 function _reclampAll(animate = false) {
-  document.querySelectorAll('.modal-content[data-_tile-zone], .research-pane[data-_tile-zone]').forEach(c => {
-    const name = c.dataset._tileZone;
-    if (!name) return;
-    const safe = _viewportSafeRect();
-    const W = safe.right - safe.left, H = safe.bottom - safe.top;
-    let r;
-    switch (name) {
-      // Migrate every retired top-edge state to the single sidebar-aware one.
-      case 'fullscreen':
-      case 'maximize':
-      case 'top-half':
-        c.dataset._tileZone = 'maximize';
-        r = { left: safe.left, top: safe.top, width: W, height: H };
-        break;
-      case 'left-half':      r = { left: safe.left, top: safe.top, width: W/2, height: H }; break;
-      case 'right-half':     r = { left: safe.left + W/2, top: safe.top, width: W/2, height: H }; break;
-      case 'bottom-half':
-        _unsnap(c);
-        return;
-      case 'top-left':       r = { left: safe.left, top: safe.top, width: W/2, height: H/2 }; break;
-      case 'top-right':      r = { left: safe.left + W/2, top: safe.top, width: W/2, height: H/2 }; break;
-      case 'bottom-left':    r = { left: safe.left, top: safe.top + H/2, width: W/2, height: H/2 }; break;
-      case 'bottom-right':   r = { left: safe.left + W/2, top: safe.top + H/2, width: W/2, height: H/2 }; break;
-      default: return;
-    }
-    if (animate) {
-      c.style.transition = 'left 0.22s cubic-bezier(0.34, 1.56, 0.64, 1), top 0.22s cubic-bezier(0.34, 1.56, 0.64, 1), width 0.22s cubic-bezier(0.34, 1.56, 0.64, 1), height 0.22s cubic-bezier(0.34, 1.56, 0.64, 1)';
-      setTimeout(() => { c.style.transition = ''; }, 250);
-    }
-    c.style.setProperty('left', r.left + 'px', 'important');
-    c.style.setProperty('top',  r.top  + 'px', 'important');
-    c.style.setProperty('width', r.width + 'px', 'important');
-    c.style.setProperty('height', r.height + 'px', 'important');
-    c.style.setProperty('max-height', r.height + 'px', 'important');
+  // Retired upstream corner zones map onto the stacked side slots.
+  const legacy = { 'top-left': 'left-top', 'bottom-left': 'left-bottom', 'top-right': 'right-top', 'bottom-right': 'right-bottom' };
+  document.querySelectorAll('.modal-content[data-_tile-zone], .research-pane[data-_tile-zone]').forEach((c) => {
+    if (legacy[c.dataset._tileZone]) c.dataset._tileZone = legacy[c.dataset._tileZone];
   });
-  // Zones just changed size/position (resize, sidebar toggle) — the workspace
-  // reservation has to follow them or the chat keeps the stale strip.
-  applySideDockYield();
+  layoutTiles(animate);
 }
 
 let _reclampPending = false;
@@ -587,22 +543,12 @@ export function snapModalToZone(modal, zone) {
   if (!modal || !zone) return;
   const content = modal.querySelector ? (modal.querySelector('.modal-content, .research-pane') || modal) : modal;
   if (!content) return;
-  // Old callers still request `fullscreen`; keep them from recreating the
-  // retired viewport-covering or half-height top states.
-  if (zone.name === 'fullscreen' || zone.name === 'top-half') {
-    const safe = _viewportSafeRect();
-    zone = {
-      name: 'maximize',
-      rect: {
-        left: safe.left,
-        top: safe.top,
-        width: safe.right - safe.left,
-        height: safe.bottom - safe.top,
-      },
-    };
-  }
-  if (modal.id === 'settings-modal' && zone.name !== 'right-half') return;
+  if (modal.id === 'settings-modal' && sideOf(zone.name) !== 'right') return;
   _applySnap(content, zone.rect, zone.name);
 }
+
+initSplitLayout({ safeRect: _viewportSafeRect, afterLayout: applySideDockYield });
+if (typeof document !== 'undefined' && document.body) initMobileSplit();
+else if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded', initMobileSplit, { once: true });
 
 export {};

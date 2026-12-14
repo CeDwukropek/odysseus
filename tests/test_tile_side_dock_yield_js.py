@@ -298,4 +298,5 @@ def test_snapping_a_side_window_updates_the_reservation():
                     break
             i += 1
         body = source[start:i]
-        assert "applySideDockYield()" in body, f"{fn} never refreshes the reservation"
+        # fork: layoutTiles() re-flows the split layout and then calls applySideDockYield (afterLayout hook)
+        assert "applySideDockYield()" in body or "layoutTiles(" in body, f"{fn} never refreshes the reservation"
