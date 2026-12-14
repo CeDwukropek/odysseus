@@ -41875,6 +41875,21 @@ body.settings-sidebar-resize-active {
 .srv-primary { color: var(--red); border-color: color-mix(in srgb, var(--red) 50%, transparent); background: color-mix(in srgb, var(--red) 10%, transparent); }
 .srv-danger:hover:not(:disabled) { border-color: var(--color-error, #e5484d); color: var(--color-error, #e5484d); }
 .srv-power-note { font-size: 12px; opacity: .6; }
+.srv-chart { border: 1px solid var(--border); border-radius: 8px; background: var(--panel); padding: 8px 12px 6px; margin-bottom: 8px; }
+.srv-chart-head, .srv-chart-axis { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; }
+.srv-chart-head span + span, .srv-chart-axis { opacity: .6; font-variant-numeric: tabular-nums; }
+.srv-chart-note { font-size: 12px; opacity: .6; margin-top: 2px; }
+.srv-chart-plot { position: relative; height: 90px; margin: 6px 0 4px; touch-action: pan-y; }
+.srv-chart-plot svg { width: 100%; height: 100%; display: block; overflow: visible; }
+.srv-line { fill: none; stroke: var(--red); stroke-width: 2; stroke-linejoin: round; }
+.srv-grid { stroke: color-mix(in srgb, var(--fg) 10%, transparent); stroke-width: 1; }
+.srv-ref { stroke: var(--warn, #f0ad4e); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.srv-cross { stroke: color-mix(in srgb, var(--fg) 45%, transparent); stroke-width: 1; }
+.srv-tip {
+  position: absolute; top: -4px; transform: translate(-50%, -100%); pointer-events: none; white-space: nowrap;
+  background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 2px 8px; font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
 .srv-section { display: flex; justify-content: space-between; align-items: baseline; font-weight: 600; margin-top: 6px; }
 .srv-section span + span { font-weight: 400; font-size: 12px; opacity: .55; }
 .srv-log {

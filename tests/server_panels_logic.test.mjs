@@ -35,3 +35,11 @@ test('containerState separates crashes from clean stops', () => {
   assert.deepEqual(containerState({ ...c, state: 'exited', exit_code: 255 }), ['err', 'Padł (kod 255)']);
   assert.deepEqual(containerState({ ...c, state: 'exited', exit_code: 137, oom: true }), ['err', 'Zabity (OOM)']);
 });
+
+import { linePath } from '../static/js/serverPanels/logic.js';
+
+test('linePath scales into the box and breaks the line on gaps', () => {
+  const pts = [{ t: 0, v: 0 }, { t: 600, v: 50 }, { t: 6000, v: 100 }];
+  assert.equal(linePath(pts, (p) => p.v, { w: 100, h: 10, max: 100, t0: 0, t1: 6000 }), 'M0.0,10.0L10.0,5.0M100.0,0.0');
+  assert.equal(linePath([{ t: 0, v: 500 }], (p) => p.v, { w: 1, h: 10, max: 100, t0: 0, t1: 0 }), 'M0.0,0.0');
+});

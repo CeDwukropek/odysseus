@@ -6,14 +6,15 @@
  *  - "PC z RTX": power (plug, watts, SSH, LM Studio), GPU load and VRAM, what the graphics
  *    card is busy with (each compute process with its command line, e.g. a training run) and power buttons.
  *  - "Serwer": containers, RAM, disk, load and temperature, errors from container logs, backup ages,
- *    the Tailscale key deadline, the running Odysseus version and cron results. Read-only.
+ *    the Tailscale key deadline, the running Odysseus version and cron results, plus 7 days of RAM/CPU
+ *    history (sysstat, 10-min averages). Read-only.
  *
  * Both windows poll while open; nothing runs in the background when they are closed.
  */
 
 import uiModule from './ui.js';
 import { makeWindowDraggable } from './windowDrag.js';
-import { prettyCmd, fmtBytes, containerState } from './serverPanels/logic.js';
+import { prettyCmd, fmtBytes, containerState, linePath } from './serverPanels/logic.js';
 
 const API = `${window.location.origin}/api/server-panels`;
 const esc = uiModule.esc;
@@ -309,8 +310,75 @@ function deadline(label, when, hint, bad) {
   return `<div class="srv-row"><span class="srv-row-main">${esc(label)}</span>${badge(bad ? ['err', 'Uwaga'] : ['ok', 'OK'])}<span class="srv-row-note">${esc(when)}${hint ? ` · ${esc(hint)}` : ''}</span></div>`;
 }
 
+// ~3.5 GB = qwen3-4b Q4 with its context: the chart answers "is there room to run it on the server".
+const MODEL_BYTES = 3.5 * 2 ** 30;
+const HISTORY_MS = 5 * 60 * 1000;
+const CHARTS = [
+  { label: 'RAM zajęty', value: (p, h) => h.total - p.avail, max: (h) => h.total, fmt: fmtBytes,
+    ref: (h) => h.total - MODEL_BYTES, refNote: 'linia przerywana: powyżej brak miejsca na model 4B (~3,5 GB)' },
+  { label: 'CPU zajęty', value: (p) => p.cpu, max: () => 100, fmt: (v) => `${Math.round(v)}%` },
+];
+const W = 600, H = 100;
+const fmtDay = (v) => toDate(v).toLocaleDateString('pl-PL', { weekday: 'short', day: 'numeric', month: 'short' });
+let history = null;
+let historyAt = 0;
+
+function chartHtml(c, h, t0, t1) {
+  const max = c.max(h);
+  const peak = Math.max(...h.points.map((p) => c.value(p, h)));
+  const refY = c.ref ? H - (c.ref(h) / max) * H : null;
+  return `<div class="srv-chart">
+    <div class="srv-chart-head"><span>${esc(c.label)}</span><span>najwięcej: ${esc(c.fmt(peak))} z ${esc(c.fmt(max))}</span></div>
+    <div class="srv-chart-plot">
+      <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${esc(`${c.label}, 7 dni, najwięcej ${c.fmt(peak)}`)}">
+        <line class="srv-grid" x1="0" x2="${W}" y1="${H / 2}" y2="${H / 2}" vector-effect="non-scaling-stroke"/>
+        ${refY != null ? `<line class="srv-ref" x1="0" x2="${W}" y1="${refY.toFixed(1)}" y2="${refY.toFixed(1)}" vector-effect="non-scaling-stroke"/>` : ''}
+        <path class="srv-line" d="${linePath(h.points, (p) => c.value(p, h), { w: W, h: H, max, t0, t1 })}" vector-effect="non-scaling-stroke"/>
+        <line class="srv-cross" y1="0" y2="${H}" vector-effect="non-scaling-stroke" visibility="hidden"/>
+      </svg>
+      <div class="srv-tip" hidden></div>
+    </div>
+    <div class="srv-chart-axis"><span>${esc(fmtDay(t0))}</span><span>${esc(fmtDay(t1))}</span></div>
+    ${c.refNote ? `<div class="srv-chart-note">${esc(c.refNote)}</div>` : ''}
+  </div>`;
+}
+
+function drawHistory(root) {
+  const box = root.querySelector('.srv-history');
+  if (!box || !history) return;
+  if (history.error || !history.points?.length) { box.innerHTML = errorBox(history.error || 'Brak danych z sysstat.'); return; }
+  const h = history, t0 = h.points[0].t, t1 = h.points[h.points.length - 1].t;
+  box.innerHTML = CHARTS.map((c) => chartHtml(c, h, t0, t1)).join('');
+  box.querySelectorAll('.srv-chart-plot').forEach((plot, i) => {
+    const c = CHARTS[i], cross = plot.querySelector('.srv-cross'), tip = plot.querySelector('.srv-tip');
+    plot.addEventListener('pointermove', (e) => {
+      const r = plot.getBoundingClientRect(), f = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+      const t = t0 + f * (t1 - t0);
+      const p = h.points.reduce((a, b) => (Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a));
+      const x = ((p.t - t0) / (t1 - t0 || 1)) * W;
+      cross.setAttribute('x1', x); cross.setAttribute('x2', x); cross.setAttribute('visibility', 'visible');
+      tip.hidden = false;
+      tip.textContent = `${fmt(p.t)} · ${c.fmt(c.value(p, h))}`;
+      tip.style.left = `${Math.min(Math.max(f * r.width, 60), r.width - 60)}px`;
+    });
+    plot.addEventListener('pointerleave', () => { cross.setAttribute('visibility', 'hidden'); tip.hidden = true; });
+  });
+}
+
+async function loadHistory(root) {
+  if (Date.now() - historyAt < HISTORY_MS) {
+    if (!root.querySelector('.srv-chart, .srv-history .srv-error')) drawHistory(root);  // window reopened: skeleton is fresh
+    return;
+  }
+  historyAt = Date.now();
+  const r = await api('/server/history');
+  history = r.ok ? r.body : { error: r.body.detail || `Błąd ${r.status}` };
+  drawHistory(root);
+}
+
 export function renderServer(root, data, error) {
   const $ = (sel) => root.querySelector(sel);
+  loadHistory(root);
   if (error || !data) { $('.srv-tiles').innerHTML = errorBox(error || 'Brak danych'); return; }
   const m = data.memory || {}, d = data.disk || {}, l = data.load || {}, t = data.temps || {};
   const cs = Array.isArray(data.containers) ? data.containers : [];
@@ -362,6 +430,8 @@ const serverPanel = makePanel({
   skeleton: `
     <div class="srv-alerts"></div>
     <div class="srv-tiles"><div class="srv-empty">Ładowanie…</div></div>
+    <div class="srv-section"><span>Historia, 7 dni</span><span>średnie z 10 min (sysstat)</span></div>
+    <div class="srv-history"><div class="srv-empty">Ładowanie…</div></div>
     <div class="srv-section"><span>Kontenery</span><span class="srv-updated"></span></div>
     <div class="srv-containers"></div>
     <div class="srv-section"><span>Błędy w logach</span><span>najnowsze na górze</span></div>

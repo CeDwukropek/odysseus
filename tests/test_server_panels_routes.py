@@ -124,7 +124,14 @@ def test_server_monitor_is_relayed_and_its_warmup_reported(monkeypatch):
     assert r.status_code == 503 and r.json()["detail"] == "Pierwszy pomiar jeszcze trwa."
 
 
-@pytest.mark.parametrize("method,path", [("get", "/pc"), ("get", "/backup"), ("get", "/server"), ("post", "/pc/on"), ("post", "/backup/run")])
+def test_server_history_is_relayed(monkeypatch):
+    hist = {"total": 16, "points": [{"t": 1, "avail": 8, "cpu": 30.0}]}
+    client, calls = make_client(monkeypatch, lambda r: httpx.Response(200, json=hist))
+    assert client.get("/api/server-panels/server/history").json() == hist
+    assert calls == [("GET", "172.23.0.1", "/api/history")]
+
+
+@pytest.mark.parametrize("method,path", [("get", "/pc"), ("get", "/backup"), ("get", "/server"), ("get", "/server/history"), ("post", "/pc/on"), ("post", "/backup/run")])
 def test_every_route_is_admin_only(monkeypatch, method, path):
     client, calls = make_client(monkeypatch, upstream, admin=False)
     assert getattr(client, method)("/api/server-panels" + path).status_code == 403
