@@ -49,3 +49,11 @@ def test_accept_runs_calendar_once_and_reject_does_not(monkeypatch):
         asyncio.run(ecp.resolve("admin", a, True))
     with pytest.raises(KeyError):
         asyncio.run(ecp.resolve("bob", b, True))
+
+
+def test_mentions_event_needs_a_title_word_and_tolerates_inflection():
+    exam = {"title": "Egzamin zawodowy Emisia", "start": "2099-01-05T00:00:00"}
+    assert not ecp.mentions_event(exam, "Re: prace B+R - PK2071\nCzy możemy przesunąć spotkanie na czwartek?")
+    assert ecp.mentions_event(exam, "Termin egzaminu zawodowego został zmieniony")
+    assert not ecp.mentions_event(None, "cokolwiek")
+    assert not ecp.mentions_event({"title": "B+R"}, "B+R spotkanie")  # no word long enough to trust

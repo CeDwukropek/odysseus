@@ -6,6 +6,7 @@ running them, and the calendar window shows them with Accept / Reject.
 """
 
 import json
+import re
 import sqlite3
 import time
 import uuid
@@ -34,6 +35,16 @@ def describe(args: dict, existing: dict) -> str:
     if action == "update_event":
         return f"Przesunąć: {old.get('title') or args.get('summary') or '?'} → {when}"
     return f"Dodać: {args.get('summary') or '?'} — {when}"
+
+
+def mentions_event(event: dict | None, mail_text: str) -> bool:
+    """Guard against a model pinning an email to an unrelated event: the email must
+    contain a word of the event title (5-letter prefix, so Polish inflection still matches)."""
+    if not event:
+        return False
+    stems = {w[:5] for w in re.findall(r"\w{4,}", (event.get("title") or "").lower())}
+    text = mail_text.lower()
+    return bool(stems) and any(s in text for s in stems)
 
 
 def propose(owner, args: dict, summary: str, source: str) -> str:
