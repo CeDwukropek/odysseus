@@ -58,7 +58,15 @@ def test_wake_powers_on_cold_pc_and_waits(monkeypatch):
     _wake_env(monkeypatch)
     calls = _fake_pc(monkeypatch, [{"pc_up": False}, {"pc_up": True}, {"pc_up": True, "lm_studio_up": True}])
     asyncio.run(te.wake_email_model("admin"))
-    assert ("POST", "/hold") == calls[0] and ("POST", "/on") in calls and calls.count(("GET", "/status")) == 3
+    assert calls == [("GET", "/status"), ("POST", "/on"), ("GET", "/status"), ("GET", "/status")]
+
+
+def test_release_posts_once(monkeypatch):
+    import asyncio
+    _wake_env(monkeypatch)
+    calls = _fake_pc(monkeypatch, [{}])
+    asyncio.run(te.release_email_model("admin"))
+    assert calls == [("POST", "/release")]
 
 
 def test_wake_gives_up(monkeypatch):

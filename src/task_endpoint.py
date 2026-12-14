@@ -68,18 +68,23 @@ def resolve_email_candidates(owner=None):
     return [(url, model, headers or {})]
 
 
-async def wake_email_model(owner=None, progress_cb=None, wait_s=480):
-    """If the email model sits on the GPU PC behind pc-power (PC_POWER_URL), power
-    the PC on and wait for LM Studio, so manual runs and any schedule just work."""
+def _email_pc_power(owner=None):
+    """(pc-power URL, auth headers) when the email model sits on the GPU PC behind pc-power, else None."""
     pp, token = os.getenv("PC_POWER_URL", ""), os.getenv("PC_POWER_TOKEN", "")
     cands = resolve_email_candidates(owner)
-    if not (pp and token and cands and urlparse(cands[0][0]).hostname == urlparse(pp).hostname):
+    if pp and token and cands and urlparse(cands[0][0]).hostname == urlparse(pp).hostname:
+        return pp, {"Authorization": f"Bearer {token}"}
+    return None
+
+
+async def wake_email_model(owner=None, progress_cb=None, wait_s=480):
+    """Power the GPU PC on and wait for LM Studio, so manual runs and any schedule just work.
+    Boot takes ~3 min, well under pc-power's 15 min idle auto-off, so no hold is needed."""
+    pc = _email_pc_power(owner)
+    if not pc:
         return
-    auth = {"Authorization": f"Bearer {token}"}
+    pp, auth = pc
     async with httpx.AsyncClient(timeout=10) as client:
-        # Hold first so auto-off can't cut the PC between boot and the first model call;
-        # during the run each proxied call counts as activity.
-        (await client.post(f"{pp}/hold", json={"minutes": 20}, headers=auth)).raise_for_status()
         for i in range(max(1, wait_s // 5)):
             st = (await client.get(f"{pp}/status", headers=auth)).json()
             if st.get("lm_studio_up"):
@@ -91,6 +96,18 @@ async def wake_email_model(owner=None, progress_cb=None, wait_s=480):
                     await client.post(f"{pp}/on", headers=auth)  # 409 = power job already running
             await asyncio.sleep(5)
     raise RuntimeError(f"GPU PC / LM Studio not up after {wait_s // 60} min; email model unavailable")
+
+
+async def release_email_model(owner=None):
+    """Tell pc-power we're done so a PC it powered on sleeps in ~1 min instead of 15."""
+    pc = _email_pc_power(owner)
+    if not pc:
+        return
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            await client.post(f"{pc[0]}/release", headers=pc[1])
+    except httpx.HTTPError:
+        pass  # worst case the PC idles out after the usual 15 min
 
 
 async def task_llm_call_async(

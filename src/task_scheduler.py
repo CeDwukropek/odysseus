@@ -1268,11 +1268,14 @@ class TaskScheduler:
             # through as `command` so action_cookbook_serve can json.loads it.
             elif task.action == "cookbook_serve" and task.prompt:
                 kwargs["command"] = task.prompt
-            if task.action in _EMAIL_MODEL_ACTIONS:
-                from src.task_endpoint import wake_email_model
+            if task.action not in _EMAIL_MODEL_ACTIONS:
+                return await action_fn(**kwargs)
+            from src.task_endpoint import release_email_model, wake_email_model
+            try:
                 await wake_email_model(task.owner, _progress)
-            result, success = await action_fn(**kwargs)
-            return result, success
+                return await action_fn(**kwargs)
+            finally:
+                await release_email_model(task.owner)
         except TaskNoop:
             # Bubble up so _execute_task_locked can drop the run row silently.
             raise
