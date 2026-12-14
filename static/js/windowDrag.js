@@ -89,7 +89,8 @@ export function makeWindowDraggable(modal, options = {}) {
       minWidth: options.minWidth,
       minHeight: options.minHeight,
       isLocked: () => (fsClass && modal && modal.classList.contains(fsClass))
-        || (modal && _dockClasses.some((c) => modal.classList.contains(c))),
+        || (modal && _dockClasses.some((c) => modal.classList.contains(c)))
+        || !!content.dataset._tileZone,  // tiled: sized by the split-layout handles instead
       storageKey: options.resizeStorageKey
         || (modal && modal.id ? 'winsize-' + modal.id
           : (content.id ? 'winsize-' + content.id : null)),
