@@ -1179,6 +1179,7 @@ async def action_email_auto_translate(owner: str, **kwargs) -> Tuple[str, bool]:
                     },
                 ],
                 owner=owner,
+                email=True,
                 temperature=0.2,
                 max_tokens=8192,
                 timeout=180,
@@ -1683,8 +1684,8 @@ async def action_learn_sender_signatures(owner: str, **kwargs) -> Tuple[str, boo
         if not eligible:
             return "All sender sigs already cached (or no eligible senders)", True
 
-        from src.task_endpoint import resolve_task_candidates
-        candidates = resolve_task_candidates(owner=owner)
+        from src.task_endpoint import resolve_email_candidates, resolve_task_candidates
+        candidates = resolve_email_candidates(owner) or resolve_task_candidates(owner=owner)
         if not candidates:
             return "No LLM endpoint available", False
         model = candidates[0][1]
@@ -2323,8 +2324,8 @@ async def action_check_email_urgency(owner: str, **kwargs) -> Tuple[str, bool]:
         # Resolve with the task owner as before, but defer the availability
         # gate until after authoritative account cleanup. State retirement must
         # still run when no model is configured.
-        from src.task_endpoint import resolve_task_candidates
-        candidates = resolve_task_candidates(owner=owner)
+        from src.task_endpoint import resolve_email_candidates, resolve_task_candidates
+        candidates = resolve_email_candidates(owner) or resolve_task_candidates(owner=owner)
         target_account_id = _email_task_account_id(kwargs)
 
         # ── 1. Enumerate enabled accounts. Match this task's owner AND fall
@@ -2753,7 +2754,7 @@ async def action_check_email_urgency(owner: str, **kwargs) -> Tuple[str, bool]:
                     raw = await llm_call_async_with_fallback(
                         candidates,
                         [{"role": "user", "content": prompt}],
-                        temperature=0.1, max_tokens=220, timeout=30,
+                        temperature=0.1, max_tokens=220, timeout=120,
                     )
                     # Tolerant JSON-parse: strip code fences if present.
                     txt = (raw or "").strip()

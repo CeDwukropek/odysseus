@@ -29,7 +29,7 @@ from datetime import datetime
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 
-from src.task_endpoint import resolve_task_candidates, task_llm_call_async
+from src.task_endpoint import resolve_email_candidates, resolve_task_candidates, task_llm_call_async
 
 from routes.email_helpers import (
     _strip_think, _extract_reply, _apply_email_style_mechanics, _load_settings, _save_settings, _get_email_config,
@@ -635,7 +635,7 @@ async def _auto_summarize_pass_single(days_back: int = 1, account_id: str | None
 
         needs_llm = bool(auto_sum or auto_reply_draft or auto_tag or auto_spam or auto_cal)
         if needs_llm:
-            task_candidates = resolve_task_candidates(owner=account_owner)
+            task_candidates = resolve_email_candidates(account_owner) or resolve_task_candidates(owner=account_owner)
             if not task_candidates:
                 return "No model configured"
             url, model, headers = task_candidates[0]
@@ -841,6 +841,7 @@ async def _auto_summarize_pass_single(days_back: int = 1, account_id: str | None
                         sys_prompt += "\n\nRELEVANT CONTEXT FROM PAST EMAILS AND CONTACTS:\n" + "\n\n---\n\n".join(context_snippets[:5])
                     try:
                         reply = await task_llm_call_async(
+                            email=True,
                             messages=[
                                 {"role": "system", "content": sys_prompt},
                                 {"role": "user", "content": f"Original email:\nFrom: {sender}\nSubject: {subject}\n\n{body_for_llm[:12000]}\n\nDraft a reply. Return only the reply body text."},
@@ -885,6 +886,7 @@ async def _auto_summarize_pass_single(days_back: int = 1, account_id: str | None
                         existing_json = json.dumps(_existing_summary)
                         is_sent = _folder.lower().startswith("sent") or "sent" in _folder.lower()
                         cal_extract = await task_llm_call_async(
+                            email=True,
                             messages=[
                                 {"role": "system", "content": (
                                     "You are a calendar assistant. The user receives emails AND sends replies "
@@ -1137,6 +1139,7 @@ async def _auto_summarize_pass_single(days_back: int = 1, account_id: str | None
                             tok_key: 200,
                         }
                         urg_raw = await task_llm_call_async(
+                            email=True,
                             messages=payload["messages"],
                             fallback_url=url, fallback_model=model, fallback_headers=headers,
                             owner=account_owner or None,
@@ -1265,6 +1268,7 @@ async def _auto_summarize_pass_single(days_back: int = 1, account_id: str | None
                             "Reason should be 5-10 words."
                         )
                         raw_out = await task_llm_call_async(
+                            email=True,
                             messages=[
                                 {"role": "system", "content": class_sys},
                                 {"role": "user", "content": f"From: {sender}\nSubject: {subject}\n\n{body[:4000]}"},

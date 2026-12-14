@@ -351,6 +351,7 @@ async def _generate_scheduled_email_summary(
     from src.task_endpoint import task_llm_call_async
 
     raw = await task_llm_call_async(
+        email=True,
         messages=_build_email_summary_messages(sender, subject, body_for_llm),
         fallback_url=url,
         fallback_model=model,

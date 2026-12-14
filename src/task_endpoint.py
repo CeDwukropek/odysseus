@@ -50,6 +50,18 @@ def resolve_task_candidates(
     return candidates
 
 
+def resolve_email_candidates(owner=None):
+    """Private email endpoint (email_endpoint_id / email_model) as the ONLY
+    candidate, so mail content never falls back to a cloud model. [] when unset."""
+    from src.settings import get_user_setting, load_settings
+    if not (get_user_setting("email_endpoint_id", owner or "", load_settings().get("email_endpoint_id", "")) or "").strip():
+        return []  # unset → resolve_endpoint would fall back to utility/default
+    url, model, headers = resolve_endpoint("email", owner=owner)
+    if not (url and model):
+        raise RuntimeError("email_endpoint_id is set but unavailable; not falling back to other models")
+    return [(url, model, headers or {})]
+
+
 async def task_llm_call_async(
     messages,
     *,
@@ -57,10 +69,11 @@ async def task_llm_call_async(
     fallback_model=None,
     fallback_headers=None,
     owner=None,
+    email=False,
     **kwargs,
 ):
     """Call the shared background-task LLM candidate chain."""
-    candidates = resolve_task_candidates(
+    candidates = (resolve_email_candidates(owner) if email else []) or resolve_task_candidates(
         fallback_url=fallback_url,
         fallback_model=fallback_model,
         fallback_headers=fallback_headers,
