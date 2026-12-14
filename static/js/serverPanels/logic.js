@@ -31,3 +31,16 @@ export function containerState(c) {
   if (c.state === 'exited' && ![0, 143].includes(c.exit_code)) return ['err', `Padł (kod ${c.exit_code})`];
   return ['idle', c.state === 'created' ? 'Utworzony' : 'Zatrzymany'];
 }
+
+/** Samples -> SVG path in a w×h box (y = 0..max). A gap longer than maxGap seconds (reboot, lost day) breaks the line. */
+export function linePath(points, value, { w, h, max, t0, t1, maxGap = 1800 }) {
+  let d = '';
+  let prev = null;
+  for (const p of points) {
+    const x = ((p.t - t0) / (t1 - t0 || 1)) * w;
+    const y = h - (Math.max(0, Math.min(value(p), max)) / max) * h;
+    d += `${prev == null || p.t - prev > maxGap ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
+    prev = p.t;
+  }
+  return d;
+}

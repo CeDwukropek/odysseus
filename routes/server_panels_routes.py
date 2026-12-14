@@ -115,6 +115,11 @@ def setup_server_panels_routes(transport=None):
         require_admin(request)
         return _raise_on_error(await call("monitor", "GET", "/api"))
 
+    @router.get("/server/history")
+    async def server_history(request: Request):
+        require_admin(request)
+        return _raise_on_error(await call("monitor", "GET", "/api/history"))
+
     @router.get("/vault")
     def vault_plans(request: Request):
         require_admin(request)
