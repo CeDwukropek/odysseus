@@ -924,7 +924,8 @@ async def _auto_summarize_pass_single(days_back: int = 1, account_id: str | None
                                     "- Concert/show: ticket URL, venue, seat, performer.\n"
                                     "\n"
                                     "Rules:\n"
-                                    "- If the email confirms / changes time of an event already in EXISTING_EVENTS, return action=update with that event's uid.\n"
+                                    "- If the email confirms / changes time of an event already in EXISTING_EVENTS, return action=update with that event's uid "
+                                    "— ONLY when the email clearly names that same event (same title/topic/people). A new or unrelated meeting is action=create.\n"
                                     "- If the email cancels a known event, return action=cancel with the uid.\n"
                                     "- Otherwise, action=create with full details.\n"
                                     "- PRESERVE identifiers (flight numbers, confirmation codes, tracking numbers, meeting IDs, passcodes, phone numbers) verbatim — do NOT paraphrase or drop them.\n"
@@ -966,6 +967,11 @@ async def _auto_summarize_pass_single(days_back: int = 1, account_id: str | None
 
                                     async def _cal_do(args: dict):
                                         nonlocal _cal_proposals
+                                        from src.email_calendar_proposals import mentions_event
+                                        if args.get("action") in ("update_event", "delete_event") and not mentions_event(
+                                                _old_events.get(args.get("uid")), f"{subject}\n{body}"):
+                                            logger.info(f"[cal-extract] skip {args.get('action')} uid={args.get('uid')}: email does not mention that event")
+                                            return {"exit_code": 1, "error": "email does not mention that event"}
                                         if not _propose_cal:
                                             return await do_manage_calendar(json.dumps(args), owner=_acct_owner)
                                         from src.email_calendar_proposals import describe, propose
