@@ -273,12 +273,54 @@ async function _restoreWieik(uid) {
 let _wieikTimer = null;
 function _startWieikPolling() {
   const linked = () => _calendars.some(c => c.source === 'wieikschedule');
+  _checkEmailProposals();
   if (linked()) { _syncWieik(false); _checkWieikProposals(); }
   clearInterval(_wieikTimer);
   _wieikTimer = setInterval(() => {
+    if (_open && !document.hidden) _checkEmailProposals();
     if (_open && !document.hidden && linked()) { _syncWieik(false); _checkWieikProposals(); }
   }, 180000);
 }
+
+// Calendar changes the email agent proposes (setting email_calendar_mode = "propose"),
+// shown under the toolbar until accepted or rejected.
+let _emailProposals = [];
+async function _checkEmailProposals() {
+  try {
+    const res = await fetch(`${API_BASE}/api/calendar/email/proposals`, { credentials: 'same-origin' });
+    if (!res.ok) return;
+    const { proposals = [] } = await res.json();
+    const changed = JSON.stringify(proposals) !== JSON.stringify(_emailProposals);
+    _emailProposals = proposals;
+    if (changed && _open) _render();
+  } catch (_) {}
+}
+function _emailProposalsHTML() {
+  if (!_emailProposals.length) return '';
+  return `<div class="cal-email-proposals">
+    <div class="cal-email-proposals-title">Propozycje z maili</div>
+    ${_emailProposals.map(p => `<div class="cal-email-proposal">
+      <span><b>${_e(p.summary)}</b><span class="cal-email-proposal-src">${_e(p.source)}</span></span>
+      <button type="button" class="cal-btn cal-btn-primary cal-eprop" data-id="${_e(p.id)}" data-verdict="confirm">Zatwierdź</button>
+      <button type="button" class="cal-btn cal-eprop" data-id="${_e(p.id)}" data-verdict="reject">Odrzuć</button>
+    </div>`).join('')}
+  </div>`;
+}
+document.addEventListener('click', async (ev) => {
+  const b = ev.target.closest('.cal-eprop');
+  if (!b) return;
+  b.parentElement.querySelectorAll('button').forEach(x => { x.disabled = true; });
+  try {
+    const res = await fetch(`${API_BASE}/api/calendar/email/proposals/${encodeURIComponent(b.dataset.id)}/${b.dataset.verdict}`, { method: 'POST', credentials: 'same-origin' });
+    if (!res.ok) throw await _responseError(res);
+    _emailProposals = _emailProposals.filter(p => p.id !== b.dataset.id);
+    if (b.dataset.verdict === 'confirm') { uiModule.showToast('Dodano do kalendarza'); _reloadAfterPlanChange(); }
+    else _render();
+  } catch (err) {
+    uiModule.showToast(err.message);
+    b.parentElement.querySelectorAll('button').forEach(x => { x.disabled = false; });
+  }
+});
 
 // Tell the user once about each new agent preview waiting for confirmation.
 const _seenWieikProposals = new Set();
@@ -1038,7 +1080,8 @@ function _headerHTML() {
     />
     <span class="cal-quickadd-hint" id="cal-quickadd-hint" aria-hidden="true"><span class="qa-hint-accent">Quick add</span> — <span class="qa-hint-example" id="qa-hint-example">return home to Ithaca 1pm tmrw</span> <svg class="qa-hint-enter" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 10 4 15 9 20"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/></svg></span>
     <span class="cal-quickadd-status" id="cal-quickadd-status"></span>
-  </div>`;
+  </div>
+  ${_emailProposalsHTML()}`;
 }
 
 function _filtersData() {
