@@ -14,7 +14,7 @@
 
 import uiModule from './ui.js';
 import { makeWindowDraggable } from './windowDrag.js';
-import { prettyCmd, fmtBytes, containerState, linePath } from './serverPanels/logic.js';
+import { prettyCmd, fmtBytes, containerState, linePath, energySummary } from './serverPanels/logic.js';
 
 const API = `${window.location.origin}/api/server-panels`;
 const esc = uiModule.esc;
@@ -259,6 +259,38 @@ export function renderPc(root, data, error, busy) {
   $('.srv-now').innerHTML = work.length
     ? work.map((w) => `<div class="srv-row srv-proc" title="${esc(w.full)}"><span class="srv-dot"></span><span class="srv-proc-cmd">${esc(w.title)}</span><span class="srv-row-note">${esc(w.hint)}</span></div>`).join('')
     : `<div class="srv-empty">${!up ? 'PC jest wyłączony.' : data.gpu?.error ? esc(data.gpu.error) : 'Karta jest wolna — nic na niej nie liczy.'}</div>`;
+  renderEnergy(root, data.energy);
+}
+
+const SOURCES = { email: 'Maile (model lokalny)', czat: 'Czat z Odysseusem', raporty: 'Kolejka raportów', frrr: 'Kopia frrr.pl',
+  pc: 'Skrypt pc (SSH, trening)', panel: 'Przycisk w tym oknie', inne: 'Inne' };
+const kwh = (v) => (v == null ? '–' : `${v.toFixed(2).replace('.', ',')} kWh`);
+const whText = (v) => (v == null ? '?' : v >= 1000 ? kwh(v / 1000) : `${Math.round(v)} Wh`);
+
+function renderEnergy(root, e) {
+  const box = root.querySelector('.srv-energy');
+  if (!e || e.error) { box.innerHTML = errorBox((e && e.error) || 'Brak danych o energii.'); return; }
+  const s = energySummary(e);
+  const share = e.month_kwh ? Math.round((100 * s.remoteWh) / 1000 / e.month_kwh) : null;
+  const quotaPct = (100 * s.calls.used) / s.calls.limit;
+  root.querySelector('.srv-energy-age').textContent = e.reading_age_s != null ? `odczyt gniazdka sprzed ${Math.max(1, Math.round(e.reading_age_s / 60))} min` : '';
+  const cur = e.session;
+  const rows = Object.entries(s.bySource).sort((a, b) => b[1].wh - a[1].wh).map(([by, b]) =>
+    `<div class="srv-row"><span class="srv-row-main">${esc(SOURCES[by] || by)}</span><span class="srv-row-note">${esc(`${b.n}× · ${Math.round(b.min)} min · ${whText(b.wh)}`)}</span></div>`);
+  const recent = (e.sessions || []).slice(-6).reverse().map((x) =>
+    `<div class="srv-row"><span class="srv-row-dim">${esc(fmt(x.start))}</span><span class="srv-row-main">${esc(SOURCES[x.by] || x.by)}</span><span class="srv-row-note">${esc(`${Math.round((x.end - x.start) / 60)} min · ${whText(x.wh)}`)}</span></div>`);
+  box.innerHTML = `
+    <div class="srv-tiles">
+      ${tile('Teraz', e.watts != null ? `${Math.round(e.watts)} W` : '–', esc([e.volts != null ? `${Math.round(e.volts)} V` : '', e.amps != null ? `${e.amps.toFixed(2)} A` : ''].filter(Boolean).join(' · ')))}
+      ${tile('Dziś', kwh(e.day_kwh), esc(`miesiąc: ${kwh(e.month_kwh)}`))}
+      ${tile('Zdalne uruchomienia', whText(s.remoteWh), esc(`${s.sessions} sesji${share != null ? ` · ${share}% PC` : ''}`))}
+      ${tile('eWeLink API', `${s.calls.used.toLocaleString('pl-PL')} / ${s.calls.limit.toLocaleString('pl-PL')}${bar(quotaPct, quotaPct > 80 ? 'srv-hot' : '')}`,
+        esc(`zostało ${s.calls.left.toLocaleString('pl-PL')}`))}
+    </div>
+    ${cur ? `<div class="srv-row"><span class="srv-row-main">Trwa: ${esc(SOURCES[cur.by] || cur.by)}</span>${badge(['run', `od ${fmtTime(cur.start)}`])}<span class="srv-row-note">${esc(whText(cur.wh))}</span></div>` : ''}
+    ${rows.join('') || '<div class="srv-empty">W tym miesiącu Odysseus jeszcze nie budził PC (liczone od 14.12).</div>'}
+    ${recent.length ? `<div class="srv-sub">Ostatnie sesje</div>${recent.join('')}` : ''}
+    <div class="srv-power-note">${esc(`Sesja = od włączenia przez pc-power do wyłączenia; energia z licznika gniazdka (co 10 Wh). Limit eWeLink: 50 000 zapytań/mies.${s.calls.projected != null ? `, prognoza na koniec miesiąca: ${s.calls.projected.toLocaleString('pl-PL')}.` : '.'}${e.token_refreshed ? ` Token odświeżony ${fmt(e.token_refreshed)}.` : ''}`)}</div>`;
 }
 
 const pcPanel = makePanel({
@@ -276,7 +308,9 @@ const pcPanel = makePanel({
       <span class="srv-power-note"></span>
     </div>
     <div class="srv-section"><span>Na karcie graficznej</span><span>procesy liczące na GPU</span></div>
-    <div class="srv-now"></div>`,
+    <div class="srv-now"></div>
+    <div class="srv-section"><span>Energia</span><span class="srv-energy-age"></span></div>
+    <div class="srv-energy"></div>`,
   render: renderPc,
   onAction: async (action, act) => {
     if (action === 'on') act(() => api('/pc/on', { method: 'POST' }));
