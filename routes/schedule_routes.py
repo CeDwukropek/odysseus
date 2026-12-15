@@ -173,9 +173,9 @@ def setup_schedule_routes(session_manager, chat_processor):
                     result = await run_schedule_agent(body, identity, gateway, runtime, history, sid, preface)
                     if result.get("plan") is not None:
                         result.update(ui={"type": "schedule_plan"}, data={"plan": result["plan"]})
-                    if body.intent == "makeup" and result.get("slots"):
+                    if body.intent in {"makeup", "auto"} and result.get("slots"):
                         result.update(intent="SLOTS", ui={"type": "slot_choices", "actions": True}, data={"slots": result["slots"]})
-                    elif body.intent == "makeup" and result.get("candidates"):
+                    elif body.intent in {"makeup", "auto"} and result.get("candidates"):
                         slots = await makeup_cards(result["candidates"], gateway, body)
                         result.update(intent="SLOTS", ui={"type": "slot_choices", "actions": True}, data={"slots": slots})
             except TimeoutError:
