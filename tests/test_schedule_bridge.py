@@ -416,3 +416,39 @@ def test_entries_mode_returns_the_backend_preview_without_a_separate_read():
     # The preview reaches the app as it came from the backend; the words "plan" and "zajęć" do not force a schedule read.
     assert result["proposals"] == [preview]
     assert result["output"] == "Przygotowałem podgląd dwóch kolokwiów."
+
+
+def auto_case(message, turns, request, tools):
+    turns = iter(turns)
+    async def completion(endpoint, messages, offered, sid):
+        assert "wks1" not in json.dumps(messages)
+        return {"content": "Które zajęcia mam odwołać: wtorkowe czy czwartkowe?", "calls": next(turns)}
+    body = SimpleNamespace(faculty="EiAs3", groups={"L": "L4"}, intent="auto", message=message)
+    identity = {"selection": {"faculty": "EiAs3", "groups": {"L": "L4"}},
+                "tools": [{"name": tool, "description": tool, "inputSchema": {}} for tool in tools]}
+    return run(run_schedule_agent(body, identity, SimpleNamespace(request=request), {}, [], "auto", completion=completion))
+
+
+def test_auto_mode_answers_a_question_with_the_verified_read():
+    async def request(body):
+        return {"status": "found", "message": "Najbliższe laby: 2026-12-16, 08:00, L4"}
+    result = auto_case("Kiedy mam najbliższe laby z AO?",
+                       [[{"name": "schedule_get_next_occurrence", "arguments": '{"query":"AO"}'}], []],
+                       request, ["schedule.get_next_occurrence", "schedule.create_override"])
+    assert result["output"] == "Najbliższe laby: 2026-12-16, 08:00, L4"
+
+
+def test_auto_mode_keeps_the_models_question_about_a_change_and_passes_group_previews():
+    async def request(body):
+        if body["tool"] == "schedule.prepare_group_changes":
+            return {"status": "prepared", "proposal": {"type": "group_changes", "id": "g1", "changes": [], "items": []}}
+        return {"status": "found", "message": "Plan: wtorek i czwartek"}
+    asked = auto_case("Odwołaj laby z AO dla całej grupy, prowadzący chory",
+                      [[{"name": "schedule_get_my_schedule", "arguments": "{}"}], []],
+                      request, ["schedule.get_my_schedule", "schedule.prepare_group_changes"])
+    assert asked["output"].startswith("Które zajęcia")
+    prepared = auto_case("Odwołaj wtorkowe laby z AO dla całej grupy, prowadzący chory",
+                         [[{"name": "schedule_prepare_group_changes",
+                            "arguments": '{"changes":[{"event_id":"e","action":"cancel","reason":"prowadzący chory"}]}'}], []],
+                         request, ["schedule.get_my_schedule", "schedule.prepare_group_changes"])
+    assert prepared["proposals"][0]["type"] == "group_changes"
