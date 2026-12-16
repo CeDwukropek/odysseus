@@ -172,12 +172,43 @@ def _check_move(src_rel: str, dst_rel: str, root: str, taken: set[str]) -> tuple
     return src, dst
 
 
-def propose(moves: list[dict], reason: str = "", root: str | None = None, plans_dir: str | None = None) -> dict:
+EDIT_EXTS = {".md", ".base"}
+MAX_EDITS = 600
+
+
+def _sha(text: str) -> str:
+    import hashlib
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _check_edit(e: dict, root: str) -> dict:
+    rel = str(e.get("path") or "").strip("/")
+    path = resolve(rel, root)
+    if os.path.splitext(path)[1].lower() not in EDIT_EXTS:
+        raise VaultError(f"Zmiana tylko w notatkach .md i widokach .base: {rel}")
+    content = e.get("content")
+    if content is not None and (not isinstance(content, str) or len(content) > 500_000):
+        raise VaultError(f"Nieprawidłowa treść zmiany: {rel}")
+    before = e.get("before_sha")
+    if before is not None and not re.fullmatch(r"[0-9a-f]{64}", str(before)):
+        raise VaultError(f"Nieprawidłowy skrót wersji: {rel}")
+    return {"path": rel, "before_sha": before, "content": content, "note": str(e.get("note") or "")[:200],
+            "diff": str(e.get("diff") or "")[:3000]}
+
+
+def propose(moves: list[dict], reason: str = "", root: str | None = None, plans_dir: str | None = None,
+            edits: list[dict] | None = None, remove_dirs: list[str] | None = None, report: dict | None = None,
+            kind: str = "") -> dict:
+    """A plan: file content changes (each pinned to the version it was computed from), then moves,
+    then removing folders the moves left empty. Nothing runs until the user approves it."""
     root = os.path.realpath(root or VAULT_ROOT)
-    if not moves:
-        raise VaultError("Plan nie zawiera żadnych przenosin")
+    edits = edits or []
+    if not moves and not edits:
+        raise VaultError("Plan nie zawiera żadnych zmian")
     if len(moves) > 100:
         raise VaultError("Za dużo przenosin w jednym planie (max 100)")
+    if len(edits) > MAX_EDITS:
+        raise VaultError(f"Za dużo zmian w jednym planie (max {MAX_EDITS})")
     taken, clean = set(), []
     for m in moves:
         src_rel, dst_rel = str(m.get("from") or ""), str(m.get("to") or "")
@@ -186,11 +217,47 @@ def propose(moves: list[dict], reason: str = "", root: str | None = None, plans_
         clean.append({"from": src_rel.strip("/"), "to": dst_rel.strip("/")})
     plan = {"id": uuid.uuid4().hex[:12], "created": int(time.time()), "reason": str(reason or "")[:500],
             "moves": clean, "status": "pending"}
+    if edits:
+        plan["edits"] = [_check_edit(e, root) for e in edits]
+    if remove_dirs:
+        plan["remove_dirs"] = [resolve(d, root) and str(d).strip("/") for d in remove_dirs]
+    if report:
+        plan["report"] = report
+    if kind:
+        plan["kind"] = kind
     d = plans_dir or _plans_dir()
     os.makedirs(d, exist_ok=True)
     with open(os.path.join(d, plan["id"] + ".json"), "w", encoding="utf-8") as f:
         json.dump(plan, f, ensure_ascii=False, indent=1)
     return plan
+
+
+def _apply_edits(edits: list[dict], root: str) -> list[dict]:
+    """All-or-nothing: if any note changed since the plan was made, nothing is written."""
+    stale = []
+    for e in edits:
+        path = resolve(e["path"], root)
+        current = None
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8", newline="") as f:
+                current = f.read()
+        if (current is None) != (e["before_sha"] is None) or (current is not None and _sha(current) != e["before_sha"]):
+            stale.append(e["path"])
+    if stale:
+        raise VaultError("Od przygotowania planu zmieniły się notatki: " + ", ".join(stale[:5]) +
+                         (" …" if len(stale) > 5 else "") + ". Nic nie zapisano; poproś agenta o nowy plan.")
+    results = []
+    for e in edits:
+        if e["content"] is None:
+            continue
+        path = resolve(e["path"], root)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = os.path.join(os.path.dirname(path), f".{os.path.basename(path)}.tmp")
+        with open(tmp, "w", encoding="utf-8", newline="") as f:
+            f.write(e["content"])
+        os.replace(tmp, path)
+        results.append({"path": e["path"], "ok": True})
+    return results
 
 
 def list_plans(plans_dir: str | None = None, limit: int = 20) -> list[dict]:
@@ -242,6 +309,14 @@ def apply_plan(plan_id: str, root: str | None = None, plans_dir: str | None = No
     # plan stays pending; it can never end up "pending" with its files already moved.
     plan["status"] = "applying"
     _save_plan(plan, path)
+    if plan.get("edits"):
+        try:
+            plan["edit_results"] = _apply_edits(plan["edits"], root)
+        except VaultError as exc:
+            plan["status"] = "pending"  # nothing was written; the user can reject it and ask again
+            plan["error"] = str(exc)
+            _save_plan(plan, path)
+            raise
     results, done = [], []
     for m in plan["moves"]:
         try:
@@ -275,7 +350,14 @@ def apply_plan(plan_id: str, root: str | None = None, plans_dir: str | None = No
                         fixed += 1
                     except OSError:
                         continue  # one read-only note must not leave the plan half-recorded
-    plan.update(status="applied", applied=int(time.time()), results=results, links_fixed=fixed)
+    removed = []
+    for rel in plan.get("remove_dirs") or []:
+        try:
+            os.rmdir(resolve(rel, root))  # only when empty; anything left inside stays
+            removed.append(rel)
+        except OSError:
+            pass
+    plan.update(status="applied", applied=int(time.time()), results=results, links_fixed=fixed, removed_dirs=removed)
     _save_plan(plan, path)
     return plan
 
