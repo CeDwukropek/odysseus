@@ -225,3 +225,15 @@ def test_research_tasks_are_parsed_defensively():
     out = S._parse_tasks('Oto taski: [{"title": "Dobór / silników", "section": "Napęd", "priority": "high"}, {"x": 1}]')
     assert out == [{"title": "Dobór silników", "section": "Napęd", "priority": 4, "description": ""}]
     assert S._parse_tasks("brak json") == []
+
+
+def test_research_task_parser_drops_echoed_format_example():
+    raw = '[{"title": "short name (max 80 chars)", "section": "x"}, {"title": "Zmierzyć pobór prądu modułu GSM"}, {"title": "Wydrukować ramię testowe"}]'
+    assert [t["title"] for t in S._parse_tasks(raw)] == ["Wydrukować ramię testowe"]
+
+
+def test_research_task_parser_survives_thinking_text_and_a_cut_off_array():
+    raw = ('Here is my thinking: maybe {"title": "Wydrukować ramię"} ... final:\n'
+           '[{"title": "Wydrukować ramię", "priority": 5}, {"title": "Policzyć ciąg", "section": "Napęd"}, {"title": "Urwa')
+    out = S._parse_tasks(raw)
+    assert [t["title"] for t in out] == ["Wydrukować ramię", "Policzyć ciąg"] and out[0]["priority"] == 5

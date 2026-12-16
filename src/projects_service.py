@@ -562,12 +562,15 @@ def research_question(p, mode: str, focus: str) -> str:
     return " ".join(x for x in q if x)
 
 
-TASKS_PROMPT = """Na podstawie raportu z researchu zaproponuj od 3 do 8 konkretnych, wykonalnych tasków dla projektu „{project}”.
+TASKS_PROMPT = """/no_think
+Jesteś asystentem planującym projekt „{project}”. Przeczytaj raport z researchu poniżej i wypisz od 3 do 8
+konkretnych, wykonalnych kolejnych kroków (tasków), które wynikają z tego raportu.
 Nie powtarzaj tasków, które już są: {existing}.
-Sekcje checklisty projektu: {sections}. Użyj istniejącej sekcji, jeśli pasuje, albo zaproponuj nową krótką nazwę.
-Odpowiedz WYŁĄCZNIE tablicą JSON, bez komentarza, np.:
-[{{"title": "krótka nazwa (max 80 znaków)", "section": "sekcja", "priority": 3, "description": "1-2 zdania dlaczego i jak"}}]
-Priorytet 1-5 (5 = najważniejsze). Pisz po polsku.
+Sekcje checklisty projektu: {sections}. Użyj istniejącej sekcji, jeśli pasuje, albo podaj nową krótką nazwę.
+Priorytet 1-5 (5 = najważniejsze). Tytuł do 80 znaków, po polsku, zaczyna się od czasownika.
+Odpowiedz WYŁĄCZNIE tablicą JSON obiektów z polami title, section, priority, description. Przykład formatu
+(dla zupełnie innego projektu, nie kopiuj treści):
+[{{"title": "Zmierzyć pobór prądu modułu GSM", "section": "Elektronika", "priority": 4, "description": "Bez tego nie dobierzemy akumulatora."}}]
 
 Raport:
 {report}"""
@@ -585,22 +588,24 @@ def _llm_target(s: dict, owner: str):
 
 
 def _parse_tasks(text: str) -> list[dict]:
-    m = re.search(r"\[.*\]", text or "", re.S)
-    if not m:
-        return []
-    try:
-        data = json.loads(m.group(0))
-    except ValueError:
-        return []
-    out = []
-    for x in data if isinstance(data, list) else []:
+    """Complete {"title": ...} objects anywhere in the answer: survives a cut-off array and plain-text
+    "thinking" before it. Later drafts of the same title win; at most 8."""
+    found: dict[str, dict] = {}
+    for m in re.finditer(r"\{[^{}]*\}", text or ""):
+        try:
+            x = json.loads(m.group(0))
+        except ValueError:
+            continue
         if not isinstance(x, dict) or not str(x.get("title") or "").strip():
             continue
-        title = re.sub(r'[\\/:*?"<>|#^\[\]]', " ", str(x["title"])).strip()[:80]
-        out.append({"title": re.sub(r"\s+", " ", title), "section": str(x.get("section") or "")[:60].strip(),
-                    "priority": projects.parse_priority(x.get("priority")) or projects.DEFAULT_PRIORITY,
-                    "description": str(x.get("description") or "")[:400]})
-    return out[:8]
+        if re.search(r"max 80|short name|krótka nazwa|pobór prądu modułu GSM", str(x["title"]), re.I):
+            continue  # the model echoed the format example
+        title = re.sub(r"\s+", " ", re.sub(r'[\\/:*?"<>|#^\[\]]', " ", str(x["title"]))).strip()[:80]
+        found.pop(title.lower(), None)
+        found[title.lower()] = {"title": title, "section": str(x.get("section") or "")[:60].strip(),
+                                "priority": projects.parse_priority(x.get("priority")) or projects.DEFAULT_PRIORITY,
+                                "description": str(x.get("description") or "")[:400]}
+    return list(found.values())[-8:]
 
 
 async def run_research(job: dict) -> dict:
@@ -622,6 +627,7 @@ async def run_research(job: dict) -> dict:
             llm_endpoint=url, llm_model=model, llm_headers=headers,
             max_rounds=2 if quick else 6, min_rounds=1 if quick else 2, max_time=minutes * 60,
             max_urls_per_round=3 if quick else 4, extraction_concurrency=2,
+            max_report_tokens=3000 if quick else 8192,
             extraction_timeout=180, planning_timeout=180, query_timeout=240)
         report = await researcher.research(research_question(p, job["mode"], job.get("focus", "")))
         sources = [u.get("url") for u in researcher.analyzed_urls if u.get("url")][:30]
@@ -630,8 +636,8 @@ async def run_research(job: dict) -> dict:
             from src.llm_core import llm_call_async
             from src.research_utils import strip_thinking
             sections = sorted({i.section for i in p.items if i.section}) or ["Do sklasyfikowania"]
-            raw = await llm_call_async(url=url, model=model, headers=headers, temperature=0.2, max_tokens=1500,
-                                       timeout=300, messages=[{"role": "user", "content": TASKS_PROMPT.format(
+            raw = await llm_call_async(url=url, model=model, headers=headers, temperature=0.2, max_tokens=8000,
+                                       timeout=400, messages=[{"role": "user", "content": TASKS_PROMPT.format(
                                            project=p.name, existing="; ".join(t.title for t in p.tasks) or "brak",
                                            sections=", ".join(sections), report=report[:12000])}])
             proposals = _parse_tasks(strip_thinking(raw))
