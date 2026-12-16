@@ -345,6 +345,9 @@ class ToolIndex:
     # so "uporządkuj Inbox w notatkach" needs the vault tools forced in the same way.
     _VAULT_RE = re.compile(r"\b(notat\w*|obsidian\w*|vault\w*|vaulcie|kart\w*\s+przedmiot\w*)\b")
     _PREVIEW_RE = re.compile(r"\b(preview\w*|podgl[aą]d\w*|tailnet\w*)\b")
+    # Projects and tasks kept in Obsidian (projects MCP server).
+    _PROJECTS_RE = re.compile(r"\b(projekt\w*|task\w*|zada[nń]\w*|deadline\w*|termin\w*|research\w*|"
+                              r"do\s+zrobienia|kolejn\w+\s+krok\w*)\b")
 
     @classmethod
     def mcp_hints(cls, ql: str, mcp_names) -> Set[str]:
@@ -353,6 +356,8 @@ class ToolIndex:
         hints = set()
         if cls._VAULT_RE.search(ql):
             hints.update(n for n in mcp_names if re.search(r"__vault_\w+$", n))
+        if cls._PROJECTS_RE.search(ql):
+            hints.update(n for n in mcp_names if re.search(r"__(?:projects|tasks)_\w+$", n))
         if cls._PREVIEW_RE.search(ql):
             hints.update(n for n in mcp_names if re.search(r"__preview_links?_\w+$", n))
         return hints

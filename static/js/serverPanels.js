@@ -483,6 +483,33 @@ const serverPanel = makePanel({
 export const VAULT_ICON_PATHS = '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/><path d="m9 13 2 2 4-4"/>';
 const PLAN_STATES = { pending: ['run', 'Czeka'], applying: ['err', 'Przerwany w trakcie'], applied: ['ok', 'Wykonany'], rejected: ['idle', 'Odrzucony'] };
 
+function editsHtml(p) {
+  const edits = p.edits || [];
+  if (!edits.length) return '';
+  const rows = edits.map((e) => {
+    const name = e.path.split('/').pop();
+    const dir = e.path.slice(0, -name.length);
+    const diff = e.diff ? `<pre class="srv-diff">${esc(e.diff)}</pre>` : '';
+    return `<details class="srv-edit"><summary><span class="srv-row-dim">${esc(dir)}</span>${esc(name)}${e.note ? ` <span class="srv-row-note">${esc(e.note)}</span>` : ''}</summary>${diff}</details>`;
+  }).join('');
+  return `<details class="srv-edits"><summary>${edits.length} zmian w notatkach (kliknij, żeby zobaczyć)</summary>${rows}</details>`;
+}
+
+function reportHtml(r) {
+  if (!r) return '';
+  const list = (title, items) => items && items.length
+    ? `<div class="srv-report-item"><b>${esc(title)}</b> (${items.length}): ${esc(items.slice(0, 12).join('; '))}${items.length > 12 ? ' …' : ''}</div>` : '';
+  const tags = r.tags ? Object.entries(r.tags).map(([t, n]) => `#${t} ×${n}`) : [];
+  return `<div class="srv-report">
+    ${list('Done wyrównany do checklisty', r.done_sync)}
+    ${list('Projekty bez notatki — zostanie utworzona', r.missing_notes)}
+    ${list('Taski spoza checklisty (tylko informacja)', r.checklist_missing)}
+    ${list('Luźne pliki w Projects/ (zostają)', r.loose)}
+    ${list('Tagi — do przejrzenia, nic nie usuwam', tags)}
+    ${r.numeric ? `<div class="srv-report-item"><b>Priorytety liczbowe</b>: ${r.numeric} — ${r.invert_numeric ? 'odwrócone (6 − n)' : 'bez zmian. Jeśli w starych notatkach 1 znaczyło „najważniejszy”, odrzuć plan i poproś agenta o porządki z odwróceniem liczb.'}</div>` : ''}
+  </div>`;
+}
+
 function planHtml(p) {
   const moves = p.moves.map((m, i) => {
     const r = (p.results || [])[i];
@@ -494,9 +521,13 @@ function planHtml(p) {
        <button class="srv-btn srv-danger" data-srv-action="reject:${esc(p.id)}">Odrzuć</button></div>` : '';
   const when = p.status === 'pending' ? fmt(p.created) : fmt(p.applied || p.rejected || p.created);
   const fixed = p.links_fixed ? ` · poprawione linki w ${p.links_fixed} notatkach` : '';
+  const counts = [p.moves.length ? `${p.moves.length} przenosin` : '', (p.edits || []).length ? `${p.edits.length} zmian` : '']
+    .filter(Boolean).join(', ');
+  const error = p.error && p.status === 'pending' ? `<div class="srv-error">${esc(p.error)}</div>` : '';
   return `<div class="srv-plan">
-    <div class="srv-row"><span class="srv-row-main">${esc(p.reason || 'Bez opisu')}</span><span class="srv-row-dim">${esc(when)} · ${p.moves.length} przenosin${esc(fixed)}</span>${badge(PLAN_STATES[p.status] || ['idle', p.status])}</div>
-    <div class="srv-moves">${moves}</div>${buttons}</div>`;
+    <div class="srv-row"><span class="srv-row-main">${esc(p.reason || 'Bez opisu')}</span><span class="srv-row-dim">${esc(when)} · ${esc(counts)}${esc(fixed)}</span>${badge(PLAN_STATES[p.status] || ['idle', p.status])}</div>
+    ${error}${p.status === 'pending' ? reportHtml(p.report) : ''}
+    <div class="srv-moves">${moves}</div>${editsHtml(p)}${buttons}</div>`;
 }
 
 export function renderVault(root, data, error) {
@@ -516,14 +547,14 @@ const vaultPanel = makePanel({
   path: '/vault',
   pollMs: 10000,
   skeleton: `
-    <div class="srv-section"><span>Do zatwierdzenia</span><span>agent tylko proponuje, przenosisz Ty</span></div>
+    <div class="srv-section"><span>Do zatwierdzenia</span><span>agent tylko proponuje, zatwierdzasz Ty</span></div>
     <div class="srv-pending"><div class="srv-empty">Ładowanie…</div></div>
     <div class="srv-section"><span>Historia</span></div>
     <div class="srv-done"></div>`,
   render: renderVault,
   onAction: (action, act) => {
     const [decision, id] = action.split(':');
-    if (decision === 'approve' && confirm('Przenieść pliki zgodnie z planem? Linki ze ścieżką zostaną poprawione.')) {
+    if (decision === 'approve' && confirm('Wykonać plan? Zmienione notatki i przeniesione pliki zapiszą się w vaulcie (stare wersje zostają w .stversions).')) {
       act(() => api(`/vault/${id}/approve`, { method: 'POST' }));
     }
     if (decision === 'reject') act(() => api(`/vault/${id}/reject`, { method: 'POST' }));

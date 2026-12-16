@@ -2962,6 +2962,10 @@ async function _showCalSettings() {
           <div id="cal-wieik-section" style="font-size:12px;">Ładowanie…</div>
         </div>
         <div style="border-top:1px solid var(--border);padding-top:12px;">
+          <div style="font-size:11px;opacity:0.5;margin-bottom:6px;">Projekty z Obsidiana</div>
+          <div id="cal-projects-section" style="font-size:12px;">Ładowanie…</div>
+        </div>
+        <div style="border-top:1px solid var(--border);padding-top:12px;">
           <div style="font-size:11px;opacity:0.5;margin-bottom:6px;">Sync</div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
             <button class="memory-toolbar-btn" id="cal-settings-sync-now" style="cursor:pointer;">
@@ -3161,6 +3165,12 @@ async function _showCalSettings() {
   });
 
   _renderWieikSection(overlay, cleanup);
+  import('./projectsSettings.js').then((m) => m.renderProjectsSettings(overlay.querySelector('#cal-projects-section'), async () => {
+    _allEvents = {}; _fetchedRanges = [];
+    try { localStorage.removeItem(LS_KEY); } catch (_) {}
+    await _fetchCalendars();
+    _render();
+  })).catch((err) => { const box = overlay.querySelector('#cal-projects-section'); if (box) box.textContent = err.message; });
 
   // Integrations link — close this overlay and open Settings → Integrations.
   overlay.querySelector('#cal-settings-open-caldav')?.addEventListener('click', (e) => {

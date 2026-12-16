@@ -31,6 +31,7 @@ async def do_manage_calendar(content: str, owner: Optional[str] = None) -> Dict:
     )
     from src.calendar_defaults import default_calendar_id, resolve_calendar
     from src.wieik_calendar_sync import READ_ONLY_MESSAGE, SyncError, is_managed, local_wall_clock, propose_from_agent
+    from src.projects_service import READ_ONLY_MESSAGE as PROJECTS_READ_ONLY, is_read_only
     import uuid as _uuid
 
     async def _propose(owner_id, event_uid, changes=None, remove=False):
@@ -357,6 +358,8 @@ async def do_manage_calendar(content: str, owner: Optional[str] = None) -> Dict:
             cal = resolve_calendar(db, owner, cal_href, allow_names=True)
             if is_managed(cal):
                 return {"error": READ_ONLY_MESSAGE, "exit_code": 1}
+            if is_read_only(cal):
+                return {"error": PROJECTS_READ_ONLY, "exit_code": 1}
 
             all_day = bool(args.get("all_day", False))
             try:
@@ -517,6 +520,8 @@ async def do_manage_calendar(content: str, owner: Optional[str] = None) -> Dict:
             ev = _event_query().filter(CalendarEvent.uid == base_uid).first()
             if not ev:
                 return {"error": f"Event {uid} not found", "exit_code": 1}
+            if is_read_only(ev.calendar):
+                return {"error": PROJECTS_READ_ONLY, "exit_code": 1}
             if is_managed(ev.calendar):
                 # The plan lives in wieikschedule: the agent only prepares a preview the user confirms.
                 changes = {key: args.get(key) for key in ("summary", "description", "location", "all_day", "rrule")}
@@ -596,6 +601,8 @@ async def do_manage_calendar(content: str, owner: Optional[str] = None) -> Dict:
             ev = _event_query().filter(CalendarEvent.uid == base_uid).first()
             if not ev:
                 return {"error": f"Event {uid} not found", "exit_code": 1}
+            if is_read_only(ev.calendar):
+                return {"error": PROJECTS_READ_ONLY, "exit_code": 1}
             if is_managed(ev.calendar):
                 db.rollback()
                 return _plan_proposal_result(await _propose(owner, base_uid, remove=True))

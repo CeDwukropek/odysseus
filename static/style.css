@@ -41988,3 +41988,9 @@ body.settings-sidebar-resize-active {
 .srv-move-from { opacity: .6; }
 .srv-move-arrow { color: var(--red); }
 .srv-err-text { color: var(--color-error, #e5484d); opacity: 1; }
+.srv-edits { padding: 0 12px 8px; font-size: 12px; }
+.srv-edits > summary, .srv-edit > summary { cursor: pointer; opacity: .8; }
+.srv-edit { margin: 3px 0 0 12px; font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.srv-edit .srv-row-note { display: inline; flex-basis: auto; white-space: normal; }
+.srv-diff { margin: 4px 0 6px; padding: 6px 8px; border-radius: 6px; background: color-mix(in srgb, var(--fg) 5%, transparent); white-space: pre-wrap; word-break: break-word; max-height: 240px; overflow: auto; }
+.srv-report { padding: 0 12px 8px; font-size: 12px; display: flex; flex-direction: column; gap: 3px; opacity: .85; }

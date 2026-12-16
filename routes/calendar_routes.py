@@ -20,6 +20,7 @@ from src.upload_limits import read_upload_limited, ICS_MAX_BYTES
 from src.upload_handler import reserve_upload_references
 import src.wieik_calendar_sync as wieik_sync
 from src.wieik_calendar_sync import MANAGED_SOURCE, READ_ONLY_MESSAGE, SyncError, is_managed
+from src.projects_service import READ_ONLY_MESSAGE as PROJECTS_READ_ONLY, SOURCE as PROJECTS_SOURCE, is_read_only
 
 logger = logging.getLogger(__name__)
 
@@ -270,7 +271,7 @@ def _ensure_default_calendar(db, owner: str = None) -> CalendarCal:
     """
     owner = owner or FALLBACK_OWNER
     # The plan mirror is read-only, so it can never be the implicit write target.
-    writable = or_(CalendarCal.source.is_(None), CalendarCal.source != MANAGED_SOURCE)
+    writable = or_(CalendarCal.source.is_(None), CalendarCal.source.notin_([MANAGED_SOURCE, PROJECTS_SOURCE]))
     cal = db.query(CalendarCal).filter(CalendarCal.owner == owner, writable).first()
     if cal:
         return cal
@@ -1189,6 +1190,8 @@ def setup_calendar_routes(upload_handler=None) -> APIRouter:
         db = SessionLocal()
         try:
             cal = _get_or_404_calendar(db, cal_id, owner)
+            if is_read_only(cal):
+                raise HTTPException(409, "Kalendarz projektów wyłączysz w ustawieniach kalendarza: Projekty z Obsidiana.")
             if is_managed(cal):
                 # Removing the plan mirror is a disconnect: it also revokes the link token.
                 return await _wieik_call(wieik_sync.disconnect, owner)
@@ -1217,8 +1220,11 @@ def setup_calendar_routes(upload_handler=None) -> APIRouter:
             raise HTTPException(422, "Choose a calendar or null to reset the default.")
         if reference is not None:
             with SessionLocal() as db:
-                if is_managed(resolve_calendar(db, owner, reference)):
+                target = resolve_calendar(db, owner, reference)
+                if is_managed(target):
                     raise HTTPException(409, READ_ONLY_MESSAGE)
+                if is_read_only(target):
+                    raise HTTPException(409, PROJECTS_READ_ONLY)
         from routes.prefs_routes import _load_for_user, _save_for_user
         prefs = _load_for_user(owner) or {}
         prefs["default_calendar_href"] = reference
@@ -1325,6 +1331,8 @@ def setup_calendar_routes(upload_handler=None) -> APIRouter:
             cal = resolve_calendar(db, owner, data.calendar_href)
             if is_managed(cal):
                 raise HTTPException(409, READ_ONLY_MESSAGE)
+            if is_read_only(cal):
+                raise HTTPException(409, PROJECTS_READ_ONLY)
 
             uid = str(uuid.uuid4())
             # Use the tz-detecting parser so events posted with an offset
@@ -1381,6 +1389,8 @@ def setup_calendar_routes(upload_handler=None) -> APIRouter:
         db = SessionLocal()
         try:
             ev = _get_or_404_event(db, base_uid, owner)
+            if is_read_only(ev.calendar):
+                raise HTTPException(409, PROJECTS_READ_ONLY)
             if is_managed(ev.calendar):
                 changes = data.model_dump()
                 for key in ("dtstart", "dtend"):
@@ -1441,6 +1451,8 @@ def setup_calendar_routes(upload_handler=None) -> APIRouter:
         db = SessionLocal()
         try:
             ev = _get_or_404_event(db, base_uid, owner)
+            if is_read_only(ev.calendar):
+                raise HTTPException(409, PROJECTS_READ_ONLY)
             if is_managed(ev.calendar):
                 db.rollback()
                 return await _wieik_call(wieik_sync.remove_from_ui, owner, base_uid)
@@ -1549,7 +1561,7 @@ def setup_calendar_routes(upload_handler=None) -> APIRouter:
             target_cal = db.query(CalendarCal).filter(
                 CalendarCal.name == cal_display,
                 CalendarCal.owner == owner,
-                or_(CalendarCal.source.is_(None), CalendarCal.source != MANAGED_SOURCE),
+                or_(CalendarCal.source.is_(None), CalendarCal.source.notin_([MANAGED_SOURCE, PROJECTS_SOURCE])),
             ).first()
             if not target_cal:
                 target_cal = CalendarCal(

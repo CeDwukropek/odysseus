@@ -22,3 +22,14 @@ def test_polish_note_words_force_in_every_vault_tool():
 def test_unrelated_queries_do_not_pull_vault_tools():
     assert not any("vault" in t for t in make(MCP).get_tools_for_query("jaki autobus do Krakowa"))
     assert not any("vault" in t for t in make(set()).get_tools_for_query("notatki"))  # MCP not indexed yet: nothing to add
+
+
+PROJECTS = {"mcp__aa11bb22__tasks_create", "mcp__aa11bb22__projects_list", "mcp__0920f19c__get_bus_schedule"}
+
+
+def test_project_and_task_words_pull_in_the_projects_tools():
+    for q in ("dodaj task do projektu SWARM", "co mam do zrobienia w tym tygodniu", "zrób research do projektu dron",
+              "zakończ projekt Highlander", "przesuń termin zadania na piątek"):
+        tools = make(PROJECTS).get_tools_for_query(q)
+        assert {"mcp__aa11bb22__tasks_create", "mcp__aa11bb22__projects_list"} <= tools, q
+    assert not any("projects" in t for t in make(PROJECTS).get_tools_for_query("jaki autobus do Krakowa"))

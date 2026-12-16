@@ -1195,9 +1195,12 @@ def op_complete_project(batch: Batch, projects: list[Project], project: str) -> 
     p = find_project(project, projects)
     closed = []
     for t in p.tasks:
-        if t.state not in ("done", "cancelled"):
+        if t.state == "cancelled":
+            continue
+        if t.state != "done" or not t.done:  # ticked in the checklist but not yet in its own note counts too
             op_set_task_state(batch, projects, t.id, "done", p.name)
-            closed.append(t.title)
+            if t.state != "done":
+                closed.append(t.title)
     if p.note:
         # Checklist lines without their own task file get ticked too.
         text = batch.text(p.note)
