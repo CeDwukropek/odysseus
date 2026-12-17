@@ -34,9 +34,14 @@ TODO_REL = ROOT_REL + "/Globalna To Do lista.md"
 STATUSES = {"w_trakcie": "W trakcie", "do_rozwijania": "Do rozwijania", "cisza": "Cisza", "zakonczony": "Zakończony"}
 LEGACY_FOLDERS = {"0_W TRAKCIE": "w_trakcie", "0_DO ROZWIJANIA": "do_rozwijania", "0_CISZA": "cisza",
                   "0_ZAKOŃCZONE": "zakonczony"}
-PRIORITY_WORDS = {"lowest": 1, "low": 2, "normal": 3, "medium": 3, "high": 4, "highest": 5}
-PRIORITY_LABELS = {1: "najniższy", 2: "niski", 3: "normalny", 4: "wysoki", 5: "najwyższy"}
-DEFAULT_PRIORITY = 3
+# Words of the Obsidian Tasks plugin, lowest first ("normal" = no priority, below "medium" as in Tasks).
+PRIORITIES = ("lowest", "low", "normal", "medium", "high", "highest")
+PRIORITY_LABELS = {"lowest": "najniższy", "low": "niski", "normal": "normalny", "medium": "średni", "high": "wysoki",
+                   "highest": "najwyższy"}
+DEFAULT_PRIORITY = "normal"
+# Old notes also used numbers; read as 5 = highest unless the cleanup is told otherwise.
+NUMERIC_PRIORITY = {1: "lowest", 2: "low", 3: "normal", 4: "high", 5: "highest"}
+NUMERIC_PRIORITY_INVERTED = {1: "highest", 2: "high", 3: "normal", 4: "low", 5: "lowest"}
 # Checkbox characters used in the vault; "state" is how tools name them.
 STATES = {" ": "todo", "x": "done", "X": "done", "/": "in_progress", "!": "important", "?": "question", "-": "cancelled"}
 STATE_CHARS = {"todo": " ", "done": "x", "in_progress": "/", "important": "!", "question": "?", "cancelled": "-"}
@@ -159,17 +164,24 @@ def set_frontmatter(fm: list[str], updates: dict, order: tuple[str, ...] = ()) -
 
 # ---------------------------------------------------------------- model
 
-def parse_priority(value) -> int | None:
-    if value is None or value == "":
+def parse_priority(value, inverted: bool = False) -> str | None:
+    """A Tasks word ('high'), or a legacy number mapped to one; None when empty or unknown."""
+    if value is None or value == "" or isinstance(value, bool):
         return None
-    if isinstance(value, bool):
-        return None
+    table = NUMERIC_PRIORITY_INVERTED if inverted else NUMERIC_PRIORITY
     if isinstance(value, (int, float)):
-        return max(1, min(5, int(value)))
+        return table.get(max(1, min(5, int(value))))
     s = str(value).strip().lower()
     if s.isdigit():
-        return max(1, min(5, int(s)))
-    return PRIORITY_WORDS.get(s)
+        return table.get(max(1, min(5, int(s))))
+    s = {"none": "normal", "średni": "medium", "wysoki": "high", "niski": "low", "najwyższy": "highest",
+         "najniższy": "lowest", "normalny": "normal"}.get(s, s)
+    return s if s in PRIORITIES else None
+
+
+def prank(priority: str | None) -> int:
+    """Sort/filter weight: lowest=1 … highest=6; missing counts as normal."""
+    return PRIORITIES.index(priority) + 1 if priority in PRIORITIES else PRIORITIES.index(DEFAULT_PRIORITY) + 1
 
 
 def parse_date(value) -> str | None:
@@ -259,7 +271,7 @@ class Task:
     project: str
     meta: dict
     done: bool
-    priority: int | None
+    priority: str | None
     due: str | None
     tags: list[str]
     section: str
@@ -295,7 +307,7 @@ class Project:
     meta: dict
     status: str
     status_from_folder: bool
-    priority: int | None
+    priority: str | None
     tags: list[str]
     start: str | None
     end: str | None
@@ -506,7 +518,7 @@ def list_projects(status: str | None = None, tag: str | None = None, root: str |
             continue
         out.append(p.summary())
     order = list(STATUSES)
-    out.sort(key=lambda s: (order.index(s["status"]), -(s["priority"] or 0), s["name"]))
+    out.sort(key=lambda s: (order.index(s["status"]), -prank(s["priority"]), s["name"]))
     return out
 
 
@@ -574,10 +586,10 @@ def tasks_due(days: int = 7, include_undated: bool = False, status: str | None =
                 overdue.append(s)
             elif t.due[:10] <= limit:
                 upcoming.append(s)
-    key = lambda s: (s["due"] or "", -(s["priority"] or 0))
+    key = lambda s: (s["due"] or "", -prank(s["priority"]))
     out = {"today": today, "overdue": sorted(overdue, key=key), "upcoming": sorted(upcoming, key=key)}
     if include_undated:
-        out["undated"] = sorted(undated, key=lambda s: -(s["priority"] or 0))
+        out["undated"] = sorted(undated, key=lambda s: -prank(s["priority"]))
     return out
 
 
@@ -858,10 +870,10 @@ def _valid_status(status: str) -> str:
     return s
 
 
-def _valid_priority(value) -> int:
+def _valid_priority(value) -> str:
     p = parse_priority(value)
     if p is None:
-        raise ProjectError("Priorytet to liczba 1–5 (5 = najwyższy).")
+        raise ProjectError("Priorytet: lowest, low, normal, medium, high albo highest (jak w pluginie Tasks).")
     return p
 
 
@@ -1264,9 +1276,9 @@ def render_todo(projects: list[Project]) -> str:
             prio = f" 🔥 {t.priority}" if t.priority else ""
             row = f"- [{STATE_CHARS[t.state]}] [[{t.path.rsplit('/', 1)[-1][:-3]}|{t.title}]]"
             if t.due:
-                dated.setdefault(t.due[:10], []).append((-(t.priority or 0), f"{row} 📅 {t.due}{prio} — {where}"))
+                dated.setdefault(t.due[:10], []).append((-prank(t.priority), f"{row} 📅 {t.due}{prio} — {where}"))
             else:
-                undated.append((-(t.priority or 0), f"{row}{prio} — {where}"))
+                undated.append((-prank(t.priority), f"{row}{prio} — {where}"))
     today = _today()
     for day in sorted(dated):
         lines += [f"## {day}" + (" (zaległe)" if day < today else " (dziś)" if day == today else ""), ""]
@@ -1294,16 +1306,16 @@ def refresh_overviews(root: str | None = None) -> list[str]:
 
 def _template_texts() -> dict[str, str]:
     project = "\n".join([
-        "---", "id:", "status: do_rozwijania", "priority: 3", "aliases:", "tags:", "done: false",
+        "---", "id:", "status: do_rozwijania", "priority: normal", "aliases:", "tags:", "done: false",
         'start date: "{{date}}"', "end date:", "---", "", "# {{title}}", "", "## Cel", "", "- ", "",
         "## Kluczowe założenia", "", "- ", "", "## " + SCOPE_HEADING, "", "### 1. Do sklasyfikowania", "", "- [ ] ", "",
         "## Notatki", "", "- ", ""])
     task = "\n".join([
-        "---", "id:", "priority: 3", "aliases:", "tags:", "done: false", "due:", 'project: "[[{{project}}]]"', "---", "",
+        "---", "id:", "priority: normal", "aliases:", "tags:", "done: false", "due:", 'project: "[[{{project}}]]"', "---", "",
         "# {{title}}", "", "Projekt: [[{{project}}]]", "Sekcja: {{section}}", "", "## Zadanie", "", "- [ ] {{title}}", "",
         "## Opis", "", "- ", "", "## Kryteria ukończenia", "", "- [ ] ", "", "## Źródło", "", "- Plik: [[{{project}}]]", ""])
     basic = "\n".join([
-        "---", "priority: 3", "aliases:", "tags:", "done: false", 'start date: "{{date}}"', "end date:", "---",
+        "---", "priority: normal", "aliases:", "tags:", "done: false", 'start date: "{{date}}"', "end date:", "---",
         "### " + SCOPE_HEADING, "#### 1. ", "- [ ] ", ""])
     return {f"{TEMPLATES_REL}/Project Template.md": project, f"{TEMPLATES_REL}/Task Template.md": task,
             f"{TEMPLATES_REL}/Basic To Do Template.md": basic}
@@ -1311,6 +1323,7 @@ def _template_texts() -> dict[str, str]:
 
 def _bases() -> dict[str, str]:
     tasks = """formulas:
+  waga: if(priority == "highest", 6, if(priority == "high", 5, if(priority == "medium", 4, if(priority == "low", 2, if(priority == "lowest", 1, 3)))))
   dni do terminu: if(due, (date(due) - today()).days.round(), "")
 views:
   - type: table
@@ -1329,7 +1342,7 @@ views:
       - due
       - formula.dni do terminu
     sort:
-      - property: priority
+      - property: formula.waga
         direction: DESC
       - property: due
         direction: ASC
@@ -1341,7 +1354,7 @@ views:
         - project
         - done != true
     groupBy:
-      property: priority
+      property: formula.waga
       direction: DESC
     order:
       - file.name
@@ -1366,7 +1379,9 @@ views:
       - done
       - completed
 """
-    projects = """views:
+    projects = """formulas:
+  waga: if(priority == "highest", 6, if(priority == "high", 5, if(priority == "medium", 4, if(priority == "low", 2, if(priority == "lowest", 1, 3)))))
+views:
   - type: table
     name: Projekty wg statusu
     filters:
@@ -1383,7 +1398,7 @@ views:
       - start date
       - end date
     sort:
-      - property: priority
+      - property: formula.waga
         direction: DESC
   - type: cards
     name: W trakcie
@@ -1397,6 +1412,7 @@ views:
       - end date
 """
     deadlines = """formulas:
+  waga: if(priority == "highest", 6, if(priority == "high", 5, if(priority == "medium", 4, if(priority == "low", 2, if(priority == "lowest", 1, 3)))))
   dni do terminu: if(due, (date(due) - today()).days.round(), "")
 views:
   - type: table
@@ -1423,12 +1439,12 @@ views:
 
 def cleanup_plan(root: str | None = None, invert_numeric: bool = False) -> dict:
     """The one-off cleanup as edits (+ the flattening moves). Nothing is written here.
-    invert_numeric: the old notes may have used 1 = most important (the old Bases view sorted ascending);
-    the new scale is 5 = highest, so numbers are flipped (6 - n) only when the user says so."""
+    Priorities become Tasks-plugin words. Old numeric ones are read as 5 = highest, or as 1 = highest
+    (the old Bases view sorted ascending) when invert_numeric is set."""
     root = os.path.realpath(root or vault.VAULT_ROOT)
     batch = Batch(root)
     projects = load_all(root)
-    report = {"priority_words": 0, "ids": 0, "status": 0, "done_sync": [], "missing_notes": [], "tags": {},
+    report = {"numeric": 0, "ids": 0, "status": 0, "done_sync": [], "missing_notes": [], "tags": {},
               "loose": [], "checklist_missing": []}
     tag_count: dict[str, int] = {}
     for p in projects:
@@ -1438,17 +1454,17 @@ def cleanup_plan(root: str | None = None, invert_numeric: bool = False) -> dict:
             report["missing_notes"].append(p.name)
             others = ", ".join(f"[[{n.rsplit('/', 1)[-1][:-3]}]]" for n in p.notes[:10])
             body = f"# {p.name}\n\n## Cel\n\n- \n\n## {SCOPE_HEADING}\n\n### 1. Do sklasyfikowania\n\n- [ ] \n\n## Notatki\n\n- {others}\n"
-            text = join_note("", ["priority: 3", "tags:", "done: false", "start date:", "end date:"], body, "\n")
+            text = join_note("", ["priority: normal", "tags:", "done: false", "start date:", "end date:"], body, "\n")
         updates = {"id": p.id}
         if p.status_from_folder:
             updates["status"] = p.status
             report["status"] += 1
         raw = p.meta.get("priority")
-        if raw not in (None, "") and not isinstance(raw, int):
-            updates["priority"] = parse_priority(raw) or DEFAULT_PRIORITY
-            report["priority_words"] += 1
-        elif invert_numeric and isinstance(raw, int) and 1 <= raw <= 5:
-            updates["priority"] = 6 - raw
+        word = parse_priority(raw, invert_numeric)
+        if raw not in (None, "") and word != raw:
+            updates["priority"] = word or DEFAULT_PRIORITY
+            report["numeric" if isinstance(raw, int) else "priority_fixed"] = report.get(
+                "numeric" if isinstance(raw, int) else "priority_fixed", 0) + 1
         if p.status == "zakonczony" and p.meta.get("done") is not True:
             updates["done"] = True
         if not p.meta.get("id"):
@@ -1459,13 +1475,11 @@ def cleanup_plan(root: str | None = None, invert_numeric: bool = False) -> dict:
         for t in p.tasks:
             tu = {"id": t.id}
             raw = t.meta.get("priority")
-            if raw not in (None, "") and not isinstance(raw, int):
-                tu["priority"] = parse_priority(raw) or DEFAULT_PRIORITY
-                report["priority_words"] += 1
-            elif invert_numeric and isinstance(raw, int) and 1 <= raw <= 5:
-                tu["priority"] = 6 - raw
-            if isinstance(raw, int):
-                report["numeric"] = report.get("numeric", 0) + 1
+            word = parse_priority(raw, invert_numeric)
+            if raw not in (None, "") and word != raw:
+                tu["priority"] = word or DEFAULT_PRIORITY
+                report["numeric" if isinstance(raw, int) else "priority_fixed"] = report.get(
+                    "numeric" if isinstance(raw, int) else "priority_fixed", 0) + 1
             if not t.meta.get("id"):
                 report["ids"] += 1
             batch.put(t.path, _update_fm_text(batch.text(t.path), tu, TASK_ORDER), "id/priorytet")
@@ -1497,8 +1511,8 @@ def propose_cleanup(invert_numeric: bool = False, root: str | None = None) -> di
     plan = cleanup_plan(root, invert_numeric)
     r = plan["report"]
     reason = (f"Porządki w projektach: {len(plan['moves'])} projektów do Projects/<nazwa>/, pole status, id, "
-              f"priorytety 1–5 ({r['priority_words']} słownych"
-              + (", liczby odwrócone 6−n" if invert_numeric else ", liczby bez zmian") + "), szablony i widoki Bases")
+              f"priorytety liczbowe → słowa Tasks ({r['numeric']}, "
+              + ("1 = highest" if invert_numeric else "5 = highest") + "), szablony i widoki Bases")
     return vault.propose(plan["moves"], reason, root=root, edits=plan["edits"], remove_dirs=plan["remove_dirs"],
                          report=r, kind="projects-cleanup")
 

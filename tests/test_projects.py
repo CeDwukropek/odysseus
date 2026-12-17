@@ -49,9 +49,9 @@ def test_reads_both_layouts_and_links_checklist_to_tasks(root):
     ps = {p.name: p for p in P.load_all(root)}
     assert set(ps) == {"Dron", "Pusty", "Nowy"}
     dron = ps["Dron"]
-    assert dron.status == "w_trakcie" and dron.status_from_folder and dron.priority == 4
+    assert dron.status == "w_trakcie" and dron.status_from_folder and dron.priority == "high"
     ramiona = next(t for t in dron.tasks if t.title == "ramiona")
-    assert ramiona.priority == 3 and ramiona.tags == ["drony"]            # BOM + mixed endings parsed
+    assert ramiona.priority == "normal" and ramiona.tags == ["drony"]            # BOM + mixed endings parsed
     assert ramiona.item is not None and ramiona.item.parent.name == "model"
     assert ramiona.state == "done"                                         # checklist ticked, file not yet
     assert ps["Nowy"].items == [] and ps["Nowy"].status == "w_trakcie"     # empty placeholder is no task
@@ -61,7 +61,7 @@ def test_reads_both_layouts_and_links_checklist_to_tasks(root):
 
 
 def test_create_update_complete_keep_note_and_files_in_step(root):
-    P.run("create_task", {"project": "Dron", "title": "silniki", "section": "Rama", "priority": 5,
+    P.run("create_task", {"project": "Dron", "title": "silniki", "section": "Rama", "priority": "highest",
                           "due": "2026-12-22T18:00"}, root=root)
     P.run("create_task", {"project": "Dron", "title": "test", "parent": "ramiona"}, root=root)
     P.run("create_task", {"project": "Dron", "title": "lut", "section": "Elektronika"}, root=root)
@@ -70,7 +70,7 @@ def test_create_update_complete_keep_note_and_files_in_step(root):
     assert "\t\t- [ ] [[Dron - test|test]]" in note
     assert "#### 2. Elektronika" in note and "[[Dron - lut|lut]]" in note
     task = read(root, f"{BASE}/0_W TRAKCIE/Dron/Dron - silniki.md")
-    assert "priority: 5" in task and "due: 2026-12-22T18:00" in task and "  - drony" in task
+    assert "priority: highest" in task and "due: 2026-12-22T18:00" in task and "  - drony" in task
 
     P.run("update_task", {"task": "silniki", "title": "silniki i śmigła", "add_tags": ["zakupy"], "due": ""}, root=root)
     assert not os.path.exists(os.path.join(root, f"{BASE}/0_W TRAKCIE/Dron/Dron - silniki.md"))
@@ -125,7 +125,7 @@ def test_cleanup_plan_flattens_and_normalises_through_an_approved_vault_plan(roo
     vault.apply_plan(stored["id"], root=root, plans_dir=plans)
     assert sorted(os.listdir(os.path.join(root, BASE))) == ["Dron", "Nowy", "Pusty"]
     ps = {p.name: p for p in P.load_all(root)}
-    assert ps["Dron"].meta["status"] == "w_trakcie" and ps["Dron"].meta["priority"] == 4 and ps["Dron"].meta["id"]
+    assert ps["Dron"].meta["status"] == "w_trakcie" and ps["Dron"].meta["priority"] == "high" and ps["Dron"].meta["id"]
     assert ps["Pusty"].note is not None and ps["Pusty"].status == "cisza"
     ramiona = next(t for t in ps["Dron"].tasks if t.title == "ramiona")
     assert ramiona.done is True                                             # checklist won
@@ -146,8 +146,11 @@ def test_plan_with_stale_edit_writes_nothing(root, tmp_path):
 
 def test_invert_numeric_priorities_on_request(root):
     edits = {e["path"]: e for e in P.cleanup_plan(root, invert_numeric=True)["edits"]}
-    assert "priority: 4" in edits[f"{BASE}/Nowy/Nowy.md"]["content"]          # 2 -> 4
-    assert "priority: 3" in edits[f"{BASE}/0_W TRAKCIE/Dron/Dron - ramiona.md"]["content"]
+    assert "priority: high" in edits[f"{BASE}/Nowy/Nowy.md"]["content"]       # 2 = high when 1 was the top
+    assert "priority: normal" in edits[f"{BASE}/0_W TRAKCIE/Dron/Dron - ramiona.md"]["content"]
+    plain = {e["path"]: e for e in P.cleanup_plan(root)["edits"]}
+    assert "priority: low" in plain[f"{BASE}/Nowy/Nowy.md"]["content"]          # 2 = low on the 5 = highest reading
+    assert "priority: high\n" in plain[f"{BASE}/0_W TRAKCIE/Dron/Dron.md"]["content"]  # words stay
 
 
 def settings(**cal):
@@ -173,7 +176,7 @@ def test_calendar_events_follow_settings(root):
     assert any(e["color"] == "#123456" for e in ev)
     assert S.desired_events(ps, settings(tags_mode="include", tags=["web"])["calendar"]) and all(
         "web" in e["tags"] for e in S.desired_events(ps, settings(tags_mode="include", tags=["web"])["calendar"]))
-    assert S.desired_events(ps, settings(min_priority=5, project_spans="never")["calendar"]) == []
+    assert S.desired_events(ps, settings(min_priority="highest", project_spans="never")["calendar"]) == []
     assert S.desired_events(ps, settings(statuses=["cisza"])["calendar"]) == []
 
 
@@ -213,17 +216,17 @@ def test_reminders_and_digest(root):
 
 
 def test_settings_validation_drops_junk():
-    s = S.validate_settings({"calendar": {"split": "nope", "min_priority": 9, "tag_colors": {"a": "red", "b": "#aabbcc"},
+    s = S.validate_settings({"calendar": {"split": "nope", "min_priority": "bogus", "tag_colors": {"a": "red", "b": "#aabbcc"},
                                           "statuses": ["w_trakcie", "x"]},
                              "digest": {"time": "25:00"}, "unknown": 1})
-    assert s["calendar"]["split"] == "single" and s["calendar"]["min_priority"] == 5
+    assert s["calendar"]["split"] == "single" and s["calendar"]["min_priority"] == "lowest"
     assert s["calendar"]["tag_colors"] == {"b": "#aabbcc"} and s["calendar"]["statuses"] == ["w_trakcie"]
     assert s["digest"]["time"] == "08:00" and "unknown" not in s
 
 
 def test_research_tasks_are_parsed_defensively():
     out = S._parse_tasks('Oto taski: [{"title": "Dobór / silników", "section": "Napęd", "priority": "high"}, {"x": 1}]')
-    assert out == [{"title": "Dobór silników", "section": "Napęd", "priority": 4, "description": ""}]
+    assert out == [{"title": "Dobór silników", "section": "Napęd", "priority": "high", "description": ""}]
     assert S._parse_tasks("brak json") == []
 
 
@@ -234,6 +237,17 @@ def test_research_task_parser_drops_echoed_format_example():
 
 def test_research_task_parser_survives_thinking_text_and_a_cut_off_array():
     raw = ('Here is my thinking: maybe {"title": "Wydrukować ramię"} ... final:\n'
-           '[{"title": "Wydrukować ramię", "priority": 5}, {"title": "Policzyć ciąg", "section": "Napęd"}, {"title": "Urwa')
+           '[{"title": "Wydrukować ramię", "priority": "highest"}, {"title": "Policzyć ciąg", "section": "Napęd"}, {"title": "Urwa')
     out = S._parse_tasks(raw)
-    assert [t["title"] for t in out] == ["Wydrukować ramię", "Policzyć ciąg"] and out[0]["priority"] == 5
+    assert [t["title"] for t in out] == ["Wydrukować ramię", "Policzyć ciąg"] and out[0]["priority"] == "highest"
+
+
+def test_priority_words_follow_the_tasks_plugin(root):
+    assert P.parse_priority("High") == "high" and P.parse_priority("none") == "normal" and P.parse_priority("x") is None
+    assert P.parse_priority(5) == "highest" and P.parse_priority(5, inverted=True) == "lowest"
+    assert P.prank("medium") > P.prank("normal") > P.prank("low") and P.prank(None) == P.prank("normal")
+    P.run("create_task", {"project": "Dron", "title": "x", "priority": "medium"}, root=root)
+    with pytest.raises(P.ProjectError):
+        P.run("create_task", {"project": "Dron", "title": "y", "priority": "pilne"}, root=root)
+    t = next(t for p in P.load_all(root) for t in p.tasks if t.title == "x")
+    assert t.priority == "medium"

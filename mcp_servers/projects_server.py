@@ -26,7 +26,7 @@ _WRITE = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": Fal
 STATE_ENUM = list(projects.STATE_CHARS)
 STATUS_ENUM = list(projects.STATUSES)
 ABOUT = ("Projekty i taski użytkownika z Obsidiana (Projekty/projekty_2025-2026). Statusy projektów: "
-         "w_trakcie, do_rozwijania, cisza, zakonczony. Priorytet 1–5 (5 = najwyższy). Stany tasku: todo, in_progress, "
+         "w_trakcie, do_rozwijania, cisza, zakonczony. Priorytet jak w pluginie Tasks: lowest, low, normal, medium, high, highest. Stany tasku: todo, in_progress, "
          "done, important, question (do ustalenia), cancelled. Daty RRRR-MM-DD (opcjonalnie HH:MM). "
          "Projekt i task wskazujesz nazwą albo id z projects_list / projects_get.")
 
@@ -36,7 +36,8 @@ def _s(desc: str, **extra) -> dict:
 
 
 _TAGS = {"type": "array", "items": {"type": "string"}, "description": "Tagi bez #"}
-_PRIO = {"type": "integer", "minimum": 1, "maximum": 5, "description": "1–5, 5 = najwyższy"}
+_PRIO = {"type": "string", "enum": list(projects.PRIORITIES),
+         "description": "Jak w pluginie Tasks: lowest, low, normal (brak), medium, high, highest"}
 
 
 @server.list_tools()

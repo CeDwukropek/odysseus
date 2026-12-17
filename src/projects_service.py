@@ -31,7 +31,8 @@ LOOP_SECONDS = 60
 _NAMESPACE = uuid.UUID("0b6f3c1e-3f4a-4d55-9e0c-2a7d4b9e6c11")
 PALETTE = ["#e57373", "#64b5f6", "#81c784", "#ffb74d", "#ba68c8", "#4db6ac", "#f06292", "#a1887f", "#90a4ae",
            "#dce775", "#7986cb", "#ff8a65"]
-PRIORITY_COLORS = {1: "#90a4ae", 2: "#64b5f6", 3: "#81c784", 4: "#ffb74d", 5: "#e57373"}
+PRIORITY_COLORS = {"lowest": "#90a4ae", "low": "#64b5f6", "normal": "#81c784", "medium": "#dce775", "high": "#ffb74d",
+                   "highest": "#e57373"}
 STATUS_COLORS = {"w_trakcie": "#81c784", "do_rozwijania": "#64b5f6", "cisza": "#90a4ae", "zakonczony": "#a1887f"}
 
 DEFAULTS = {
@@ -43,7 +44,7 @@ DEFAULTS = {
         "tags": [],
         "hidden_projects": [],
         "tasks": True,
-        "min_priority": 1,
+        "min_priority": "lowest",
         "show_done": False,
         "show_subtasks": True,
         "project_spans": "with_end",   # always | with_end | never
@@ -61,7 +62,7 @@ DEFAULTS = {
         "task_offsets_min": [1440, 60],
         "project_end_offsets_min": [4320],
         "all_day_hour": 9,
-        "min_priority": 1,
+        "min_priority": "lowest",
     },
     "digest": {"enabled": True, "time": "08:00", "days_ahead": 3, "include_overdue": True, "include_undated_high": False},
     "research": {"model": "qwen/qwen3.6-35b-a3b", "quick_minutes": 8, "deep_minutes": 30,
@@ -123,7 +124,7 @@ def validate_settings(data: dict) -> dict:
     c["hidden_projects"] = [str(p)[:120] for p in (c["hidden_projects"] or [])][:200]
     for k in ("tasks", "show_done", "show_subtasks", "project_milestones"):
         c[k] = bool(c[k])
-    c["min_priority"] = max(1, min(5, int(c["min_priority"] or 1)))
+    c["min_priority"] = projects.parse_priority(c["min_priority"]) or "lowest"
     c["project_spans"] = choice(c["project_spans"], ("always", "with_end", "never"), "with_end")
     c["split"] = choice(c["split"], ("single", "per_project", "per_tag", "per_status"), "single")
     c["color_by"] = choice(c["color_by"], ("project", "tag", "priority", "status"), "project")
@@ -137,7 +138,7 @@ def validate_settings(data: dict) -> dict:
         r[k] = sorted({max(0, min(60 * 24 * 30, int(x))) for x in (r[k] or []) if str(x).lstrip("-").isdigit()},
                       reverse=True)[:6]
     r["all_day_hour"] = max(0, min(23, int(r["all_day_hour"] or 9)))
-    r["min_priority"] = max(1, min(5, int(r["min_priority"] or 1)))
+    r["min_priority"] = projects.parse_priority(r["min_priority"]) or "lowest"
     d["enabled"] = bool(d["enabled"])
     d["time"] = d["time"] if re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(d["time"])) else "08:00"
     d["days_ahead"] = max(0, min(14, int(d["days_ahead"] or 0)))
@@ -189,7 +190,7 @@ def _first_tag(tags: list[str], c: dict) -> str | None:
     return None
 
 
-def _color(c: dict, project, tags: list[str], priority: int | None) -> str:
+def _color(c: dict, project, tags: list[str], priority: str | None) -> str:
     if c["color_by"] == "tag":
         tag = _first_tag(tags, c)
         return c["tag_colors"].get(tag) or (_stable_color("tag:" + tag) if tag else "#90a4ae")
@@ -253,7 +254,7 @@ def desired_events(all_projects: list, c: dict, today: date | None = None) -> li
         for t in p.tasks:
             if not t.due or (t.state == "done" and not c["show_done"]) or t.state == "cancelled":
                 continue
-            if (t.priority or projects.DEFAULT_PRIORITY) < c["min_priority"]:
+            if projects.prank(t.priority) < projects.prank(c["min_priority"]):
                 continue
             if not c["show_subtasks"] and t.item is not None and t.item.parent is not None:
                 continue
@@ -387,7 +388,7 @@ def due_reminders(all_projects: list, s: dict, now: datetime) -> list[tuple[str,
         for t in p.tasks:
             if not t.due or t.state in ("done", "cancelled"):
                 continue
-            if (t.priority or projects.DEFAULT_PRIORITY) < r["min_priority"]:
+            if projects.prank(t.priority) < projects.prank(r["min_priority"]):
                 continue
             timed = "T" in t.due
             at = datetime.strptime(t.due, "%Y-%m-%dT%H:%M") if timed else _day(t.due).replace(hour=r["all_day_hour"])
@@ -433,7 +434,7 @@ def digest_text(all_projects: list, s: dict, today: date) -> tuple[str, str] | N
             if t.state in ("done", "cancelled"):
                 continue
             if not t.due:
-                if d["include_undated_high"] and (t.priority or 0) >= 5:
+                if d["include_undated_high"] and t.priority == "highest":
                     high.append(f"{t.title} ({p.name})")
                 continue
             day = date.fromisoformat(t.due[:10])
@@ -454,7 +455,7 @@ def digest_text(all_projects: list, s: dict, today: date) -> tuple[str, str] | N
     if soon:
         parts.append("Wkrótce: " + "; ".join(soon[:4]) + (" …" if len(soon) > 4 else ""))
     if high:
-        parts.append("Priorytet 5 bez terminu: " + "; ".join(high[:3]))
+        parts.append("Highest bez terminu: " + "; ".join(high[:3]))
     title = f"Projekty: {len(todays)} na dziś" + (f", {len(overdue)} zaległe" if overdue else "")
     return title, "\n".join(parts)
 
@@ -567,10 +568,10 @@ Jesteś asystentem planującym projekt „{project}”. Przeczytaj raport z rese
 konkretnych, wykonalnych kolejnych kroków (tasków), które wynikają z tego raportu.
 Nie powtarzaj tasków, które już są: {existing}.
 Sekcje checklisty projektu: {sections}. Użyj istniejącej sekcji, jeśli pasuje, albo podaj nową krótką nazwę.
-Priorytet 1-5 (5 = najważniejsze). Tytuł do 80 znaków, po polsku, zaczyna się od czasownika.
+Priorytet jednym słowem jak w pluginie Tasks: lowest, low, normal, medium, high, highest. Tytuł do 80 znaków, po polsku, zaczyna się od czasownika.
 Odpowiedz WYŁĄCZNIE tablicą JSON obiektów z polami title, section, priority, description. Przykład formatu
 (dla zupełnie innego projektu, nie kopiuj treści):
-[{{"title": "Zmierzyć pobór prądu modułu GSM", "section": "Elektronika", "priority": 4, "description": "Bez tego nie dobierzemy akumulatora."}}]
+[{{"title": "Zmierzyć pobór prądu modułu GSM", "section": "Elektronika", "priority": "high", "description": "Bez tego nie dobierzemy akumulatora."}}]
 
 Raport:
 {report}"""

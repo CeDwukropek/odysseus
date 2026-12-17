@@ -10,6 +10,7 @@ const row = 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:4px 0
 const sub = 'font-size:11px;opacity:0.6;margin:10px 0 2px;';
 const hint = 'font-size:10px;opacity:0.45;margin-top:2px;';
 
+const PRIOS = [['lowest', 'wszystkie'], ['low', 'low i wyżej'], ['normal', 'normal i wyżej'], ['medium', 'medium i wyżej'], ['high', 'high i wyżej'], ['highest', 'tylko highest']];
 const PALETTE = ['#e57373', '#64b5f6', '#81c784', '#ffb74d', '#ba68c8', '#4db6ac', '#f06292', '#a1887f', '#90a4ae', '#dce775', '#7986cb', '#ff8a65'];
 // Same hash as the server (md5 is not in the browser), so this only seeds the picker; the server decides.
 const seed = (key) => PALETTE[[...key].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % PALETTE.length];
@@ -63,7 +64,7 @@ function view(data) {
     <div style="${row}">${chips('hidden', projectNames, c.hidden_projects)}</div>
     <div style="${sub}">Co jest wydarzeniem</div>
     <div style="${row}">${check('calendar.tasks', 'Taski z terminem', c.tasks)} ${check('calendar.show_subtasks', 'podzadania', c.show_subtasks)} ${check('calendar.show_done', 'zrobione (z ✓)', c.show_done)}</div>
-    <div style="${row}">Min. priorytet tasku ${select('calendar.min_priority', c.min_priority, [1, 2, 3, 4, 5].map((n) => [n, `${n}+`]))}
+    <div style="${row}">Min. priorytet tasku ${select('calendar.min_priority', c.min_priority, PRIOS)}
       · Projekt jako pasek ${select('calendar.project_spans', c.project_spans, [['with_end', 'gdy ma datę końca'], ['always', 'zawsze (do dziś, jeśli trwa)'], ['never', 'nigdy']])}</div>
     <div style="${row}">${check('calendar.project_milestones', 'Start i koniec projektu jako osobne wydarzenia', c.project_milestones)}</div>
     <div style="${row}">Task z godziną trwa ${`<input type="number" min="5" max="480" step="5" data-k="calendar.task_duration_min" value="${c.task_duration_min}" style="${input}width:64px;">`} min</div>
@@ -78,7 +79,7 @@ function view(data) {
     <div style="${hint}">Pola: {project} {task} {priority} {section} {status}</div>
 
     <div style="${sub}">Przypomnienia push</div>
-    <div style="${row}">${check('reminders.enabled', 'Włączone', r.enabled)} · od priorytetu ${select('reminders.min_priority', r.min_priority, [1, 2, 3, 4, 5].map((n) => [n, `${n}+`]))}</div>
+    <div style="${row}">${check('reminders.enabled', 'Włączone', r.enabled)} · od priorytetu ${select('reminders.min_priority', r.min_priority, PRIOS)}</div>
     <div style="${row}">Przed terminem tasku <input data-k="reminders.task_offsets_min" data-minutes value="${esc(minutesText(r.task_offsets_min))}" style="${input}width:110px;">
       Przed końcem projektu <input data-k="reminders.project_end_offsets_min" data-minutes value="${esc(minutesText(r.project_end_offsets_min))}" style="${input}width:90px;"></div>
     <div style="${row}">Termin bez godziny liczy się od <input type="number" min="0" max="23" data-k="reminders.all_day_hour" value="${r.all_day_hour}" style="${input}width:52px;">:00</div>
@@ -87,7 +88,7 @@ function view(data) {
     <div style="${sub}">Poranny skrót</div>
     <div style="${row}">${check('digest.enabled', 'Włączony', d.enabled)} o <input type="time" data-k="digest.time" value="${esc(d.time)}" style="${input}">
       na <input type="number" min="0" max="14" data-k="digest.days_ahead" value="${d.days_ahead}" style="${input}width:52px;"> dni do przodu</div>
-    <div style="${row}">${check('digest.include_overdue', 'zaległe', d.include_overdue)} ${check('digest.include_undated_high', 'priorytet 5 bez terminu', d.include_undated_high)}
+    <div style="${row}">${check('digest.include_overdue', 'zaległe', d.include_overdue)} ${check('digest.include_undated_high', 'highest bez terminu', d.include_undated_high)}
       <button type="button" data-act="digest" style="${btn}">Wyślij teraz</button></div>
 
     <div style="${sub}">Research (lokalny model na PC)</div>
@@ -108,7 +109,7 @@ function collect(box, data) {
     const [group, key] = el.dataset.k.split('.');
     let v = el.type === 'checkbox' ? el.checked : el.value;
     if (el.hasAttribute('data-minutes')) v = parseMinutes(v);
-    else if (el.type === 'number' || /min_priority/.test(key)) v = Number(v);
+    else if (el.type === 'number') v = Number(v);
     s[group][key] = v;
   });
   s.calendar.statuses = [...box.querySelectorAll('[data-status]:checked')].map((el) => el.dataset.status);
