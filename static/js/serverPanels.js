@@ -506,7 +506,7 @@ function reportHtml(r) {
     ${list('Taski spoza checklisty (tylko informacja)', r.checklist_missing)}
     ${list('Luźne pliki w Projects/ (zostają)', r.loose)}
     ${list('Tagi — do przejrzenia, nic nie usuwam', tags)}
-    ${r.numeric ? `<div class="srv-report-item"><b>Priorytety liczbowe</b>: ${r.numeric} — ${r.invert_numeric ? 'odwrócone (6 − n)' : 'bez zmian. Jeśli w starych notatkach 1 znaczyło „najważniejszy”, odrzuć plan i poproś agenta o porządki z odwróceniem liczb.'}</div>` : ''}
+    ${r.numeric ? `<div class="srv-report-item"><b>Priorytety liczbowe → słowa Tasks</b>: ${r.numeric} (${r.invert_numeric ? '1 = highest' : '5 = highest'})</div>` : ''}
   </div>`;
 }
 
