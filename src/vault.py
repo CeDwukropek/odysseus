@@ -375,9 +375,9 @@ SYNC_ROOT = os.getenv("SYNC_ROOT", os.path.dirname(VAULT_ROOT.rstrip("/")) or VA
 _CONFLICT = re.compile(r"^(?P<stem>.*?)\.sync-conflict-(?P<date>\d{8})-(?P<time>\d{6})-(?P<device>[A-Z0-9]{7})(?P<ext>\.[^/]*)?$")
 
 
-def conflicts(root: str | None = None) -> list[dict]:
-    """Every *.sync-conflict-* copy under the Syncthing folder (all vaults, not only Obsidian), newest first.
-    config=True marks app settings (.obsidian etc.), which are usually noise."""
+def conflicts(root: str | None = None, include_config: bool = False) -> list[dict]:
+    """*.sync-conflict-* copies of notes under the Syncthing folder (all vaults, not only Obsidian), newest first.
+    Copies inside app-settings folders (.obsidian etc.) are noise and left out unless include_config."""
     root = os.path.realpath(root or SYNC_ROOT)
     out = []
     for dirpath, dirs, files in os.walk(root):
@@ -400,6 +400,8 @@ def conflicts(root: str | None = None) -> list[dict]:
                         "size": st.st_size, "original_size": orig_st.st_size if orig_st else None,
                         "original_exists": orig_st is not None,
                         "config": any(part.startswith(".") for part in rel.split("/")[:-1])})
+            if out[-1]["config"] and not include_config:
+                out.pop()
     out.sort(key=lambda c: c["when"], reverse=True)
     return out
 
@@ -407,7 +409,7 @@ def conflicts(root: str | None = None) -> list[dict]:
 def notify_new_conflicts(root: str | None = None, state_file: str | None = None) -> list[str]:
     """Push once per new conflict copy outside app settings. Returns the newly seen paths."""
     state_file = state_file or os.path.join(os.path.dirname(_plans_dir()), "vault_conflicts_seen.json")
-    found = [c for c in conflicts(root) if not c["config"]]
+    found = conflicts(root)
     try:
         with open(state_file, encoding="utf-8") as f:
             seen = set(json.load(f))

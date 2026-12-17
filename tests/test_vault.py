@@ -154,11 +154,11 @@ def test_sync_conflicts_are_listed_and_pushed_once(tmp_path, monkeypatch):
     (root / "obsidian" / ".obsidian" / "workspace.sync-conflict-20261018-172316-TK4VXWN.json").write_text("{}")
     (root / ".stversions" / "x.sync-conflict-20261018-172316-TK4VXWN.md").write_text("old")
     found = vault.conflicts(str(root))
-    assert [c["path"] for c in found] == ["obsidian/Uczelnia/Wykład.sync-conflict-20261202-225549-HLNBEPT.md",
-                                          "obsidian/.obsidian/workspace.sync-conflict-20261018-172316-TK4VXWN.json"]
+    assert [c["path"] for c in found] == ["obsidian/Uczelnia/Wykład.sync-conflict-20261202-225549-HLNBEPT.md"]
+    assert len(vault.conflicts(str(root), include_config=True)) == 2
     note = found[0]
     assert note["original"] == "obsidian/Uczelnia/Wykład.md" and note["original_exists"] and note["original_size"] == 3
-    assert note["when"] == "2026-12-02 22:55" and note["device"] == "HLNBEPT" and not note["config"] and found[1]["config"]
+    assert note["when"] == "2026-12-02 22:55" and note["device"] == "HLNBEPT" and not note["config"]
 
     sent = []
     import src.web_push as wp
