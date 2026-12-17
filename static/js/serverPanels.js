@@ -530,6 +530,24 @@ function planHtml(p) {
     <div class="srv-moves">${moves}</div>${editsHtml(p)}${buttons}</div>`;
 }
 
+function conflictsHtml(list) {
+  if (!list.length) return '<div class="srv-empty">Brak konfliktów synchronizacji.</div>';
+  const groups = new Map();
+  list.forEach((c) => { if (!groups.has(c.original)) groups.set(c.original, []); groups.get(c.original).push(c); });
+  const size = (n) => (n == null ? '—' : n < 1024 ? `${n} B` : `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB`);
+  const rows = (items) => [...items].map(([orig, copies]) => {
+    const name = orig.split('/').pop();
+    const dir = orig.slice(0, -name.length);
+    const state = copies[0].original_exists ? `oryginał ${size(copies[0].original_size)}` : '<span class="srv-err-text">oryginału brak</span>';
+    const list = copies.map((c) => `<div class="srv-move"><span class="srv-row-dim">${esc(c.when)}</span><span>urządzenie ${esc(c.device)}</span><span class="srv-move-from">${size(c.size)}</span></div>`).join('');
+    return `<div class="srv-plan"><div class="srv-row"><span class="srv-row-main">${esc(name)}</span><span class="srv-row-dim">${esc(dir)}</span>${badge(['err', `${copies.length} ${copies.length === 1 ? 'kopia' : 'kopie'}`])}<span class="srv-row-note">${state}</span></div><div class="srv-moves">${list}</div></div>`;
+  }).join('');
+  const notes = [...groups].filter(([, c]) => !c[0].config);
+  const config = [...groups].filter(([, c]) => c[0].config);
+  return (notes.length ? rows(notes) : '<div class="srv-empty">Brak konfliktów w notatkach.</div>') + (config.length
+    ? `<details class="srv-edits"><summary>Ustawienia aplikacji (.obsidian itp.): ${config.reduce((n, [, c]) => n + c.length, 0)} kopii — zwykle można usunąć</summary>${rows(config)}</details>` : '');
+}
+
 export function renderVault(root, data, error) {
   const $ = (sel) => root.querySelector(sel);
   if (error || !data) { $('.srv-pending').innerHTML = errorBox(error || 'Brak danych'); return; }
@@ -538,6 +556,9 @@ export function renderVault(root, data, error) {
   $('.srv-pending').innerHTML = pending.length ? pending.map(planHtml).join('')
     : '<div class="srv-empty">Nic nie czeka. Poproś agenta np. „uporządkuj Inbox” — plan pojawi się tutaj.</div>';
   $('.srv-done').innerHTML = done.length ? done.map(planHtml).join('') : '<div class="srv-empty">Brak wcześniejszych planów.</div>';
+  const cs = data.conflicts || [];
+  $('.srv-conflicts-count').textContent = cs.length ? `${cs.filter((c) => !c.config).length} w notatkach, ${cs.filter((c) => c.config).length} w ustawieniach` : '';
+  $('.srv-conflicts').innerHTML = conflictsHtml(cs);
 }
 
 const vaultPanel = makePanel({
@@ -549,6 +570,8 @@ const vaultPanel = makePanel({
   skeleton: `
     <div class="srv-section"><span>Do zatwierdzenia</span><span>agent tylko proponuje, zatwierdzasz Ty</span></div>
     <div class="srv-pending"><div class="srv-empty">Ładowanie…</div></div>
+    <div class="srv-section"><span>Konflikty synchronizacji (Syncthing)</span><span class="srv-conflicts-count"></span></div>
+    <div class="srv-conflicts"><div class="srv-empty">Ładowanie…</div></div>
     <div class="srv-section"><span>Historia</span></div>
     <div class="srv-done"></div>`,
   render: renderVault,

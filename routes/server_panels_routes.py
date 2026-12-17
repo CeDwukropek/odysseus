@@ -128,7 +128,7 @@ def setup_server_panels_routes(transport=None):
         plans = vault.list_plans()
         for p in plans:  # the window shows paths and short diffs; full note contents stay on the server
             p["edits"] = [{k: v for k, v in e.items() if k != "content"} for e in p.get("edits") or []]
-        return {"plans": plans}
+        return {"plans": plans, "conflicts": vault.conflicts()}
 
     @router.post("/vault/{plan_id}/{decision}")
     def vault_decide(plan_id: str, decision: str, request: Request):

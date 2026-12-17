@@ -732,6 +732,10 @@ async def loop() -> None:
             await asyncio.to_thread(notify_tick)
         except Exception:
             logger.exception("projects: notifications failed")
+        try:
+            await asyncio.to_thread(projects.vault.notify_new_conflicts)
+        except Exception:
+            logger.exception("vault: conflict check failed")
         if research_task is None or research_task.done():
             research_task = asyncio.create_task(research_tick())  # long; must not block reminders
         await asyncio.sleep(LOOP_SECONDS)

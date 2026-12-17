@@ -41980,7 +41980,7 @@ body.settings-sidebar-resize-active {
 .srv-error { padding: 10px 12px; border-radius: 8px; color: var(--color-error, #e5484d); background: color-mix(in srgb, var(--color-error, #e5484d) 10%, transparent); }
 .srv-proc-cmd { font: 12.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .srv-proc .srv-row-note { padding-left: 18px; }
-.srv-pending, .srv-done { display: flex; flex-direction: column; gap: 8px; }
+.srv-pending, .srv-done, .srv-conflicts { display: flex; flex-direction: column; gap: 8px; }
 .srv-plan { border: 1px solid var(--border); border-radius: 8px; background: var(--panel); padding-bottom: 8px; }
 .srv-plan .srv-actions { padding: 0 12px; }
 .srv-moves { padding: 0 12px 8px; display: flex; flex-direction: column; gap: 3px; font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }

@@ -367,3 +367,63 @@ def reject_plan(plan_id: str, plans_dir: str | None = None) -> dict:
     plan.update(status="rejected", rejected=int(time.time()))
     _save_plan(plan, path)
     return plan
+
+
+# ---- Syncthing conflicts: monitor only, nothing is resolved automatically ----
+
+SYNC_ROOT = os.getenv("SYNC_ROOT", os.path.dirname(VAULT_ROOT.rstrip("/")) or VAULT_ROOT)
+_CONFLICT = re.compile(r"^(?P<stem>.*?)\.sync-conflict-(?P<date>\d{8})-(?P<time>\d{6})-(?P<device>[A-Z0-9]{7})(?P<ext>\.[^/]*)?$")
+
+
+def conflicts(root: str | None = None) -> list[dict]:
+    """Every *.sync-conflict-* copy under the Syncthing folder (all vaults, not only Obsidian), newest first.
+    config=True marks app settings (.obsidian etc.), which are usually noise."""
+    root = os.path.realpath(root or SYNC_ROOT)
+    out = []
+    for dirpath, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in (".stversions", ".stfolder", ".git", ".trash")]
+        for name in files:
+            m = _CONFLICT.match(name)
+            if not m:
+                continue
+            path = os.path.join(dirpath, name)
+            original = os.path.join(dirpath, m.group("stem") + (m.group("ext") or ""))
+            try:
+                st = os.stat(path)
+            except OSError:
+                continue
+            orig_st = os.stat(original) if os.path.exists(original) else None
+            rel = os.path.relpath(path, root).replace(os.sep, "/")
+            d, t = m.group("date"), m.group("time")
+            out.append({"path": rel, "original": os.path.relpath(original, root).replace(os.sep, "/"),
+                        "when": f"{d[:4]}-{d[4:6]}-{d[6:]} {t[:2]}:{t[2:4]}", "device": m.group("device"),
+                        "size": st.st_size, "original_size": orig_st.st_size if orig_st else None,
+                        "original_exists": orig_st is not None,
+                        "config": any(part.startswith(".") for part in rel.split("/")[:-1])})
+    out.sort(key=lambda c: c["when"], reverse=True)
+    return out
+
+
+def notify_new_conflicts(root: str | None = None, state_file: str | None = None) -> list[str]:
+    """Push once per new conflict copy outside app settings. Returns the newly seen paths."""
+    state_file = state_file or os.path.join(os.path.dirname(_plans_dir()), "vault_conflicts_seen.json")
+    found = [c for c in conflicts(root) if not c["config"]]
+    try:
+        with open(state_file, encoding="utf-8") as f:
+            seen = set(json.load(f))
+        first_run = False
+    except (OSError, ValueError):
+        seen, first_run = set(), True
+    new = [c for c in found if c["path"] not in seen]
+    if new and not first_run:  # the first scan only records what already exists
+        try:
+            from src import web_push
+            names = ", ".join(c["original"].rsplit("/", 1)[-1] for c in new[:3]) + (" …" if len(new) > 3 else "")
+            web_push.send("Konflikt synchronizacji", f"{len(new)} nowy konflikt Syncthinga: {names}", "/vault",
+                          "vault-conflicts")
+        except Exception:
+            pass
+    os.makedirs(os.path.dirname(state_file), exist_ok=True)
+    with open(state_file, "w", encoding="utf-8") as f:
+        json.dump(sorted(c["path"] for c in found), f)
+    return [] if first_run else [c["path"] for c in new]

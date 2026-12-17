@@ -142,3 +142,29 @@ def test_unwritable_plan_moves_nothing(v, monkeypatch):
     with pytest.raises(PermissionError):
         vault.apply_plan(plan["id"], root, plans)
     assert os.path.exists(os.path.join(root, "Inbox", "Wykład 3.md")) and not os.path.exists(os.path.join(root, "Nowy.md"))
+
+
+def test_sync_conflicts_are_listed_and_pushed_once(tmp_path, monkeypatch):
+    root = tmp_path / "sync"
+    (root / "obsidian" / "Uczelnia").mkdir(parents=True)
+    (root / "obsidian" / ".obsidian").mkdir()
+    (root / ".stversions").mkdir()
+    (root / "obsidian" / "Uczelnia" / "Wykład.md").write_text("abc")
+    (root / "obsidian" / "Uczelnia" / "Wykład.sync-conflict-20261202-225549-HLNBEPT.md").write_text("abcd")
+    (root / "obsidian" / ".obsidian" / "workspace.sync-conflict-20261018-172316-TK4VXWN.json").write_text("{}")
+    (root / ".stversions" / "x.sync-conflict-20261018-172316-TK4VXWN.md").write_text("old")
+    found = vault.conflicts(str(root))
+    assert [c["path"] for c in found] == ["obsidian/Uczelnia/Wykład.sync-conflict-20261202-225549-HLNBEPT.md",
+                                          "obsidian/.obsidian/workspace.sync-conflict-20261018-172316-TK4VXWN.json"]
+    note = found[0]
+    assert note["original"] == "obsidian/Uczelnia/Wykład.md" and note["original_exists"] and note["original_size"] == 3
+    assert note["when"] == "2026-12-02 22:55" and note["device"] == "HLNBEPT" and not note["config"] and found[1]["config"]
+
+    sent = []
+    import src.web_push as wp
+    monkeypatch.setattr(wp, "send", lambda *a, **k: sent.append(a) or 1)
+    state = str(tmp_path / "seen.json")
+    assert vault.notify_new_conflicts(str(root), state) == [] and sent == []          # first scan only records
+    (root / "obsidian" / "Uczelnia" / "Wykład.sync-conflict-20261217-080000-4KLGXCN.md").write_text("x")
+    assert len(vault.notify_new_conflicts(str(root), state)) == 1 and len(sent) == 1
+    assert vault.notify_new_conflicts(str(root), state) == [] and len(sent) == 1      # once per copy
