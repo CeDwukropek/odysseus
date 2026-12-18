@@ -260,6 +260,78 @@ export function renderPc(root, data, error, busy) {
     ? work.map((w) => `<div class="srv-row srv-proc" title="${esc(w.full)}"><span class="srv-dot"></span><span class="srv-proc-cmd">${esc(w.title)}</span><span class="srv-row-note">${esc(w.hint)}</span></div>`).join('')
     : `<div class="srv-empty">${!up ? 'PC jest wyłączony.' : data.gpu?.error ? esc(data.gpu.error) : 'Karta jest wolna — nic na niej nie liczy.'}</div>`;
   renderEnergy(root, data.energy);
+  if (up && power.lm_studio_up) loadModels(root);
+  else { modelsAt = 0; root.querySelector('.srv-models').innerHTML = '<div class="srv-empty">Ustawienia modeli są dostępne, gdy PC i LM Studio działają.</div>'; }
+}
+
+// ---- LM Studio models: context length / slots per model (pc-power loads them with these) ----
+const CTX_STEPS = [4096, 8192, 16384, 32768, 49152, 65536, 98304, 131072, 196608, 262144];
+const ctxLabel = (n) => (n >= 1024 ? `${Math.round(n / 1024)}k` : String(n));
+let modelsAt = 0;
+
+function modelRow(m) {
+  const steps = CTX_STEPS.filter((n) => n <= (m.max_context_length || 262144));
+  const cur = m.settings || null;
+  const ctx = cur ? cur.context_length : 32768;
+  const idx = Math.max(0, steps.findIndex((n) => n >= ctx));
+  const loaded = m.loaded[0];
+  const state = loaded
+    ? `załadowany: ${ctxLabel(loaded.context_length)} · ${loaded.parallel} slot${loaded.parallel === 1 ? '' : 'y'}`
+    : 'niezaładowany';
+  const stale = loaded && cur && (loaded.context_length !== cur.context_length || loaded.parallel !== cur.parallel);
+  return `<div class="srv-plan srv-model" data-key="${esc(m.key)}">
+    <div class="srv-row"><span class="srv-row-main">${esc(m.name)}</span>${loaded ? badge(['ok', 'w VRAM']) : ''}
+      <span class="srv-row-note">${esc(state)}${stale ? ' — inne niż ustawione, przeładuj' : ''}${cur ? '' : ' · bez ustawienia: LM Studio ładuje po swojemu'}</span></div>
+    <div class="srv-model-ctl">
+      <label>Kontekst <input type="range" min="0" max="${steps.length - 1}" step="1" value="${idx}" data-steps="${steps.join(',')}" class="srv-ctx">
+        <b class="srv-ctx-val">${ctxLabel(steps[idx])}</b></label>
+      <label>Sloty <select class="srv-par">${[1, 2, 3, 4].map((n) => `<option ${n === (cur ? cur.parallel : 1) ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+      <label><input type="checkbox" class="srv-fa" ${!cur || cur.flash_attention ? 'checked' : ''}> flash attention</label>
+      <button class="srv-btn" data-model-act="save">Zapisz</button>
+      ${loaded ? '<button class="srv-btn srv-primary" data-model-act="reload">Zapisz i przeładuj</button>' : ''}
+      ${cur ? '<button class="srv-btn" data-model-act="clear">Domyślne LM Studio</button>' : ''}
+      <span class="srv-model-msg srv-row-dim"></span>
+    </div></div>`;
+}
+
+async function loadModels(root, force = false) {
+  const box = root.querySelector('.srv-models');
+  if (!box) return;
+  if (!force && (Date.now() - modelsAt < 30000 || box.contains(document.activeElement))) return;  // never reset a slider in use
+  modelsAt = Date.now();
+  const r = await api('/pc/models');
+  if (!r.ok) { box.innerHTML = errorBox(r.body.detail || `Błąd ${r.status}`); return; }
+  const models = r.body.models || [];
+  box.innerHTML = models.length ? models.map(modelRow).join('') : '<div class="srv-empty">LM Studio nie zgłasza żadnych modeli.</div>';
+  if (box.dataset.wired) return;
+  box.dataset.wired = '1';
+  box.addEventListener('input', (e) => {
+    if (!e.target.classList.contains('srv-ctx')) return;
+    const steps = e.target.dataset.steps.split(',').map(Number);
+    e.target.closest('.srv-model').querySelector('.srv-ctx-val').textContent = ctxLabel(steps[Number(e.target.value)]);
+  });
+  box.addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-model-act]');
+    if (!btn) return;
+    const row = btn.closest('.srv-model'), act = btn.dataset.modelAct, key = row.dataset.key;
+    const msg = (t) => { row.querySelector('.srv-model-msg').textContent = t; };
+    const slider = row.querySelector('.srv-ctx');
+    const settings = act === 'clear' ? null : {
+      context_length: slider.dataset.steps.split(',').map(Number)[Number(slider.value)],
+      parallel: Number(row.querySelector('.srv-par').value),
+      flash_attention: row.querySelector('.srv-fa').checked,
+    };
+    row.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+    const post = (path, body) => api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    msg('Zapisuję…');
+    let res = await post('/pc/models/settings', { key, settings });
+    if (res.ok && act === 'reload') {
+      msg('Przeładowuję model (do minuty)…');
+      res = await post('/pc/models/reload', { key });
+    }
+    if (!res.ok) { msg(res.body.detail || `Błąd ${res.status}`); row.querySelectorAll('button').forEach((b) => { b.disabled = false; }); return; }
+    await loadModels(root, true);
+  });
 }
 
 const SOURCES = { email: 'Maile (model lokalny)', czat: 'Czat z Odysseusem', raporty: 'Kolejka raportów', frrr: 'Kopia frrr.pl',
@@ -309,6 +381,8 @@ const pcPanel = makePanel({
     </div>
     <div class="srv-section"><span>Na karcie graficznej</span><span>procesy liczące na GPU</span></div>
     <div class="srv-now"></div>
+    <div class="srv-section"><span>Modele LM Studio</span><span>kontekst i sloty, z którymi pc-power ładuje model</span></div>
+    <div class="srv-models"><div class="srv-empty">Ładowanie…</div></div>
     <div class="srv-section"><span>Energia</span><span class="srv-energy-age"></span></div>
     <div class="srv-energy"></div>`,
   render: renderPc,

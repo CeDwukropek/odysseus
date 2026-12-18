@@ -49,12 +49,12 @@ def busy_reason(power, gpu, backup, now=None):
 def setup_server_panels_routes(transport=None):
     router = APIRouter(prefix="/api/server-panels", tags=["server-panels"])
 
-    async def call(name, method, path, json=None, headers=None):
+    async def call(name, method, path, json=None, headers=None, timeout=None):
         base, token = _upstreams()[name]
         if not token:
             return {"error": f"Brak tokenu dla usługi {name} w konfiguracji Odysseusa."}
         try:
-            async with httpx.AsyncClient(timeout=TIMEOUT, transport=transport) as client:
+            async with httpx.AsyncClient(timeout=timeout or TIMEOUT, transport=transport) as client:
                 r = await client.request(method, base.rstrip("/") + path, json=json,
                                          headers={"Authorization": f"Bearer {token}", **(headers or {})})
         except httpx.HTTPError as exc:
@@ -64,7 +64,7 @@ def setup_server_panels_routes(transport=None):
         except ValueError:
             body = {}
         if r.status_code >= 400:
-            detail = body.get("detail") or body.get("message") if isinstance(body, dict) else None
+            detail = (body.get("detail") or body.get("message") or body.get("error")) if isinstance(body, dict) else None
             return {"error": detail or f"Usługa {name} odpowiedziała {r.status_code}.", "status": r.status_code}
         return body
 
@@ -92,6 +92,21 @@ def setup_server_panels_routes(transport=None):
             call("power", "GET", "/energy"))  # cached plug reading: no extra eWeLink calls
         backup_running = bool(isinstance(backup, dict) and backup.get("running"))
         return {"power": power, "gpu": gpu, "backup_running": backup_running, "energy": energy}
+
+    @router.get("/pc/models")
+    async def pc_models(request: Request):
+        require_admin(request)
+        return _raise_on_error(await call("power", "GET", "/models", timeout=30))
+
+    @router.post("/pc/models/settings")
+    async def pc_model_settings(request: Request, body: dict):
+        require_admin(request)
+        return _raise_on_error(await call("power", "POST", "/models/settings", json=body, timeout=30))
+
+    @router.post("/pc/models/reload")
+    async def pc_model_reload(request: Request, body: dict):
+        require_admin(request)  # unload + load of a 15 GB model takes ~20-60 s
+        return _raise_on_error(await call("power", "POST", "/models/reload", json=body, timeout=300))
 
     @router.post("/pc/{action}")
     async def pc_power(action: str, request: Request, body: HoldRequest | None = None, force: bool = False):

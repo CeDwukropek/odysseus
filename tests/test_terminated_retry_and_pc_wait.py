@@ -29,6 +29,19 @@ def fake_stream(script):
     return stream_llm, calls
 
 
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def no_delay(monkeypatch):
+    monkeypatch.setattr(core, "TERMINATED_RETRY_DELAY", 0)
+
+
+def test_engine_failure_counts_as_terminated():
+    assert core._is_terminated_error('event: error\ndata: {"error": "Engine protocol predict request failed: fetch failed", "status": 400}\n\n')
+    assert not core._is_terminated_error('event: error\ndata: {"error": "context length exceeded"}\n\n')
+
+
 def test_terminated_after_only_thinking_reruns_the_same_model_once(monkeypatch):
     stream, calls = fake_stream([[THINK, TERMINATED], [THINK, ANSWER, "data: [DONE]\n\n"]])
     monkeypatch.setattr(core, "stream_llm", stream)

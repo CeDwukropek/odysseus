@@ -351,13 +351,19 @@ class _HarmonyStreamRouter:
         return out
 
 
+TERMINATED_RETRY_DELAY = 10
+
+
 def _is_terminated_error(chunk: str) -> bool:
     """Upstream (LM Studio) aborted the generation mid-stream with a bare "terminated" error."""
     try:
         data = json.loads(next(line[6:] for line in chunk.splitlines() if line.startswith("data: ")))
     except (StopIteration, ValueError):
         return False
-    return str(data.get("error") or data.get("text") or "").strip().lower() == "terminated"
+    text = str(data.get("error") or data.get("text") or "").strip().lower()
+    # "terminated": the generation was aborted; "engine protocol predict request failed": the model engine died
+    # (seen with a GPU driver reset) and LM Studio reloads it on the next request.
+    return text == "terminated" or text.startswith("engine protocol predict request failed")
 
 
 def _stream_delta_event(text: str, *, thinking: bool = False) -> str:
@@ -3893,6 +3899,7 @@ async def stream_llm_with_fallback(candidates, messages, **kwargs):
                             logger.warning("[fallback] %s stream terminated before an answer; retrying once", model)
                             if emitted:
                                 yield _stream_delta_event("\n\n(Model przerwał generowanie — ponawiam.)\n\n", thinking=True)
+                            await asyncio.sleep(TERMINATED_RETRY_DELAY)  # let LM Studio restart / reload the engine
                             break
                         status = _stream_error_status(chunk)
                         eligibility_override = _stream_error_fallback_override(chunk)
