@@ -78,6 +78,20 @@ def _email_pc_power(owner=None):
     return None
 
 
+async def pc_model_down(url) -> bool:
+    """True when `url` is the LM Studio proxy of pc-power and LM Studio is not up yet (the PC is off or
+    booting), so the request will wait for a cold start. Any doubt (other host, no token, error) -> False."""
+    pp, token = os.getenv("PC_POWER_URL", ""), os.getenv("PC_POWER_TOKEN", "")
+    if not (pp and token and url) or urlparse(url).hostname != urlparse(pp).hostname:
+        return False
+    try:
+        async with httpx.AsyncClient(timeout=3) as client:
+            st = (await client.get(f"{pp}/status", headers={"Authorization": f"Bearer {token}"})).json()
+        return not st.get("lm_studio_up")
+    except (httpx.HTTPError, ValueError):
+        return False
+
+
 async def wake_email_model(owner=None, progress_cb=None, wait_s=480):
     """Power the GPU PC on and wait for LM Studio, so manual runs and any schedule just work.
     Boot takes ~3 min, well under pc-power's 15 min idle auto-off, so no hold is needed."""

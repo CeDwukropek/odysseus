@@ -351,6 +351,15 @@ class _HarmonyStreamRouter:
         return out
 
 
+def _is_terminated_error(chunk: str) -> bool:
+    """Upstream (LM Studio) aborted the generation mid-stream with a bare "terminated" error."""
+    try:
+        data = json.loads(next(line[6:] for line in chunk.splitlines() if line.startswith("data: ")))
+    except (StopIteration, ValueError):
+        return False
+    return str(data.get("error") or data.get("text") or "").strip().lower() == "terminated"
+
+
 def _stream_delta_event(text: str, *, thinking: bool = False) -> str:
     payload = {"delta": text}
     if thinking:
@@ -3863,124 +3872,140 @@ async def stream_llm_with_fallback(candidates, messages, **kwargs):
                     continue
                 yield error_chunk
                 return
-        candidate_stream = stream_llm(
-            url,
-            model,
-            candidate_messages,
-            headers=headers,
-            **candidate_kwargs,
-        )
-        try:
-            async for chunk in candidate_stream:
-                if chunk.startswith("event: error"):
-                    status = _stream_error_status(chunk)
-                    eligibility_override = _stream_error_fallback_override(chunk)
-                    eligible = (
-                        True
-                        if eligible_statuses is None
-                        else (
-                            eligibility_override
-                            if eligibility_override is not None
-                            else status in eligible_statuses
+        answered = False  # visible answer text or tool calls, not just thinking
+        terminated_retry = False
+        while True:
+            restart = False
+            candidate_stream = stream_llm(
+                url,
+                model,
+                candidate_messages,
+                headers=headers,
+                **candidate_kwargs,
+            )
+            try:
+                async for chunk in candidate_stream:
+                    if chunk.startswith("event: error"):
+                        if not answered and not terminated_retry and _is_terminated_error(chunk):
+                            # LM Studio sometimes aborts a generation ("terminated"), e.g. right after a
+                            # cold start; nothing but thinking went out yet, so the same request can rerun.
+                            terminated_retry = restart = True
+                            logger.warning("[fallback] %s stream terminated before an answer; retrying once", model)
+                            if emitted:
+                                yield _stream_delta_event("\n\n(Model przerwał generowanie — ponawiam.)\n\n", thinking=True)
+                            break
+                        status = _stream_error_status(chunk)
+                        eligibility_override = _stream_error_fallback_override(chunk)
+                        eligible = (
+                            True
+                            if eligible_statuses is None
+                            else (
+                                eligibility_override
+                                if eligibility_override is not None
+                                else status in eligible_statuses
+                            )
                         )
-                    )
-                    if not emitted and not is_last and eligible:
-                        # Pre-content failure with fallbacks left — swallow and
-                        # move to the next candidate.
-                        last_error = chunk
-                        failures.append({
-                            "candidate_index": i,
-                            "model": model,
-                            "status": status,
-                            "reason": _summarize_stream_error(chunk),
-                        })
-                        retried = True
-                        if i == 0:
-                            logger.warning(f"[fallback] primary {model} failed before output; trying fallback")
-                        else:
-                            logger.warning(f"[fallback] candidate {model} failed; trying next")
-                        break
-                    if not emitted:
-                        # A last-candidate error is already the clearest terminal
-                        # result; do not append an empty-completion error as well.
+                        if not emitted and not is_last and eligible:
+                            # Pre-content failure with fallbacks left — swallow and
+                            # move to the next candidate.
+                            last_error = chunk
+                            failures.append({
+                                "candidate_index": i,
+                                "model": model,
+                                "status": status,
+                                "reason": _summarize_stream_error(chunk),
+                            })
+                            retried = True
+                            if i == 0:
+                                logger.warning(f"[fallback] primary {model} failed before output; trying fallback")
+                            else:
+                                logger.warning(f"[fallback] candidate {model} failed; trying next")
+                            break
+                        if not emitted:
+                            # A last-candidate error is already the clearest terminal
+                            # result; do not append an empty-completion error as well.
+                            yield chunk
+                            return
                         yield chunk
-                        return
-                    yield chunk
-                    continue
+                        continue
 
-                event_data = {}
-                is_done = chunk.startswith("data: [DONE]")
-                if chunk.startswith("data: ") and not is_done:
-                    try:
-                        event_data = json.loads(chunk[6:])
-                    except Exception:
-                        pass
+                    event_data = {}
+                    is_done = chunk.startswith("data: [DONE]")
+                    if chunk.startswith("data: ") and not is_done:
+                        try:
+                            event_data = json.loads(chunk[6:])
+                        except Exception:
+                            pass
 
-                delta = event_data.get("delta")
-                event_type = event_data.get("type")
-                substantive = (
-                    isinstance(delta, str) and bool(delta.strip())
-                ) or (
-                    event_type == "tool_calls"
-                    and bool(event_data.get("calls"))
-                )
-
-                if substantive and not emitted:
-                    # First real output from a NON-primary candidate: tell the client
-                    # the selected model failed and another answered. Without this the
-                    # fallback is invisible — a misconfigured provider looks like it
-                    # works because the reply is shown under the originally selected
-                    # model's name (e.g. a Bedrock/Claude endpoint that 400s every
-                    # request but appears fine because another model silently answered).
-                    if i > 0:
-                        primary_reason = (
-                            failures[0]["reason"]
-                            if failures
-                            else _summarize_stream_error(last_error)
-                        )
-                        yield ('data: ' + json.dumps({
-                            "type": "fallback",
-                            "selected_model": primary_model,
-                            "answered_by": model,
-                            "selected_endpoint_id": primary_route.get("endpoint_id"),
-                            "selected_endpoint_label": primary_route.get("endpoint_label"),
-                            "selected_endpoint_cost_tracked": primary_route.get("endpoint_cost_tracked"),
-                            "answered_by_endpoint_id": route_descriptors[i].get("endpoint_id"),
-                            "answered_by_endpoint_label": route_descriptors[i].get("endpoint_label"),
-                            "answered_by_endpoint_cost_tracked": route_descriptors[i].get("endpoint_cost_tracked"),
-                            "candidate_index": i,
-                            "reason": primary_reason,
-                            "failures": [
-                                {
-                                    "candidate_index": failure["candidate_index"],
-                                    "model": failure["model"],
-                                    "status": failure["status"],
-                                }
-                                for failure in failures
-                            ],
-                        }) + '\n\n')
-                    # Metadata must not commit a candidate. Once real output arrives,
-                    # flush it after any fallback notice and before the output itself.
-                    for metadata_chunk in pending_metadata:
-                        yield metadata_chunk
-                    pending_metadata.clear()
-                    emitted = True
-
-                if substantive or emitted:
-                    yield chunk
-                elif not is_done:
-                    pending_metadata.append(chunk)
-        finally:
-            close_candidate = getattr(candidate_stream, "aclose", None)
-            if callable(close_candidate):
-                try:
-                    await close_candidate()
-                except Exception as close_error:
-                    logger.warning(
-                        "[fallback] failed to close candidate %s stream: %s",
-                        model,
-                        type(close_error).__name__,
+                    delta = event_data.get("delta")
+                    event_type = event_data.get("type")
+                    substantive = (
+                        isinstance(delta, str) and bool(delta.strip())
+                    ) or (
+                        event_type == "tool_calls"
+                        and bool(event_data.get("calls"))
                     )
+
+                    if substantive and not event_data.get("thinking"):
+                        answered = True
+                    if substantive and not emitted:
+                        # First real output from a NON-primary candidate: tell the client
+                        # the selected model failed and another answered. Without this the
+                        # fallback is invisible — a misconfigured provider looks like it
+                        # works because the reply is shown under the originally selected
+                        # model's name (e.g. a Bedrock/Claude endpoint that 400s every
+                        # request but appears fine because another model silently answered).
+                        if i > 0:
+                            primary_reason = (
+                                failures[0]["reason"]
+                                if failures
+                                else _summarize_stream_error(last_error)
+                            )
+                            yield ('data: ' + json.dumps({
+                                "type": "fallback",
+                                "selected_model": primary_model,
+                                "answered_by": model,
+                                "selected_endpoint_id": primary_route.get("endpoint_id"),
+                                "selected_endpoint_label": primary_route.get("endpoint_label"),
+                                "selected_endpoint_cost_tracked": primary_route.get("endpoint_cost_tracked"),
+                                "answered_by_endpoint_id": route_descriptors[i].get("endpoint_id"),
+                                "answered_by_endpoint_label": route_descriptors[i].get("endpoint_label"),
+                                "answered_by_endpoint_cost_tracked": route_descriptors[i].get("endpoint_cost_tracked"),
+                                "candidate_index": i,
+                                "reason": primary_reason,
+                                "failures": [
+                                    {
+                                        "candidate_index": failure["candidate_index"],
+                                        "model": failure["model"],
+                                        "status": failure["status"],
+                                    }
+                                    for failure in failures
+                                ],
+                            }) + '\n\n')
+                        # Metadata must not commit a candidate. Once real output arrives,
+                        # flush it after any fallback notice and before the output itself.
+                        for metadata_chunk in pending_metadata:
+                            yield metadata_chunk
+                        pending_metadata.clear()
+                        emitted = True
+
+                    if substantive or emitted:
+                        yield chunk
+                    elif not is_done:
+                        pending_metadata.append(chunk)
+            finally:
+                close_candidate = getattr(candidate_stream, "aclose", None)
+                if callable(close_candidate):
+                    try:
+                        await close_candidate()
+                    except Exception as close_error:
+                        logger.warning(
+                            "[fallback] failed to close candidate %s stream: %s",
+                            model,
+                            type(close_error).__name__,
+                        )
+            if not restart:
+                break
 
         if emitted:
             return

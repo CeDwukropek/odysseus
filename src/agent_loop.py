@@ -5044,6 +5044,10 @@ async def stream_agent_loop(
             bool(all_tool_schemas),
             agent_stream_timeout,
         )
+        from src.task_endpoint import pc_model_down
+        if await pc_model_down(endpoint_url):
+            # The proxy holds the request while the GPU PC boots (~3 min); say so instead of a silent spinner.
+            yield f"data: {json.dumps({'type': 'model_wait', 'reason': 'pc_waking'})}\n\n"
         async for chunk in stream_llm_with_fallback(
             _candidates,
             messages,

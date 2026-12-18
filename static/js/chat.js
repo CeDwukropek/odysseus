@@ -2869,7 +2869,7 @@ import { loadPanel } from './panels.js';
                 if (spinner && spinner.element) spinner.destroy();
                 break;
               }
-              if (json.delta || json.type === 'agent_prep' || json.type === 'tool_approval_resolved' || json.type === 'generated_image' || json.type === 'tool_start' || json.type === 'tool_output' || json.type === 'tool_progress' || json.type === 'agent_step' || json.type === 'loop_breaker_triggered' || json.type === 'intent_nudge_exhausted' || json.type === 'doc_stream_open' || json.type === 'doc_stream_delta' || json.type === 'research_progress') {
+              if (json.delta || json.type === 'agent_prep' || json.type === 'model_wait' || json.type === 'tool_approval_resolved' || json.type === 'generated_image' || json.type === 'tool_start' || json.type === 'tool_output' || json.type === 'tool_progress' || json.type === 'agent_step' || json.type === 'loop_breaker_triggered' || json.type === 'intent_nudge_exhausted' || json.type === 'doc_stream_open' || json.type === 'doc_stream_delta' || json.type === 'research_progress') {
                 clearResponseTimeout();
                 clearProcessingProbe();
                 clearFirstTokenWaitTimers();
@@ -2885,6 +2885,22 @@ import { loadPanel } from './panels.js';
               if (json.type === 'generated_image') {
                 _rememberGeneratedImage(json);
                 if (!_isBg) _appendGeneratedImageBubble(json);
+                continue;
+              }
+              if (json.type === 'model_wait') {
+                // The GPU PC is booting; replace the generic "waiting for first token" lines with the reason.
+                if (!_isBg) {
+                  _cancelThinkingTimer();
+                  clearFirstTokenWaitTimers();
+                  const started = Date.now();
+                  const label = () => `Budzę PC z modelem (zwykle ok. 3 min) · ${_formatElapsed((Date.now() - started) / 1000)}`;
+                  _replaceThinkingSpinner(label());
+                  const tick = setInterval(() => {
+                    const dots = document.querySelector('.agent-thinking-dots');
+                    if (!dots || !dots._spinner || accumulated) { clearInterval(tick); return; }
+                    dots._spinner.updateMessage(label());
+                  }, 1000);
+                }
                 continue;
               }
               if (json.type === 'agent_prep') {
