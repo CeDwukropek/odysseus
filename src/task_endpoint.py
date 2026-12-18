@@ -85,7 +85,8 @@ async def pc_model_down(url) -> bool:
     if not (pp and token and url) or urlparse(url).hostname != urlparse(pp).hostname:
         return False
     try:
-        async with httpx.AsyncClient(timeout=3) as client:
+        # /status takes ~4 s while the PC is off (pc-power waits out an SSH probe)
+        async with httpx.AsyncClient(timeout=8) as client:
             st = (await client.get(f"{pp}/status", headers={"Authorization": f"Bearer {token}"})).json()
         return not st.get("lm_studio_up")
     except (httpx.HTTPError, ValueError):
