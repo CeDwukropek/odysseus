@@ -481,6 +481,25 @@ function renderContainers(box, cs, busy) {
   box.dataset.order = order;
 }
 
+function errorRow(e, open) {
+  const times = e.count > 1 ? ` · ${e.count}×` : '';
+  const text = e.explanation || 'Opis powstanie, gdy lokalny model będzie wolny.';
+  return `<details class="srv-ct" data-key="${esc(e.key)}"${open ? ' open' : ''}>
+    <summary class="srv-row"><span class="srv-row-main">${esc(e.container)}</span><span class="srv-row-dim">${esc(`${e.time ? fmt(e.time) : ''}${times}`)}</span>
+      <span class="srv-row-note srv-explain">${esc(text)}</span></summary>
+    <div class="srv-ct-body"><pre class="srv-log" tabindex="0" aria-label="Treść błędu">${esc(e.line)}</pre></div></details>`;
+}
+
+let errorsHtml = '';
+function renderErrors(box, errs) {
+  const open = new Set([...box.querySelectorAll('.srv-ct[open]')].map((r) => r.dataset.key));
+  const html = errs.map((e) => errorRow(e, false)).join('')
+    || '<div class="srv-empty">Brak błędów w logach działających kontenerów z ostatnich 7 dni.</div>';
+  if (html === errorsHtml && box.firstChild) return;  // unchanged: keep scroll and text selection
+  errorsHtml = html;
+  box.innerHTML = errs.length ? errs.map((e) => errorRow(e, open.has(e.key))).join('') : html;
+}
+
 function coresHtml(cpu) {
   if (!cpu.cores) return cpu.error ? errorBox(cpu.error) : '';
   return cpu.cores.map((p, i) => `<div class="srv-core"><span>Rdzeń ${i + 1}</span>${bar(p, p > 85 ? 'srv-hot' : '')}<b>${Math.round(p)}%</b></div>`).join('');
@@ -586,10 +605,7 @@ export function renderServer(root, data, error, busy) {
   if (cs.length) renderContainers($('.srv-containers'), cs, busy);
   else $('.srv-containers').innerHTML = sectionError(data.containers) || '<div class="srv-empty">Brak kontenerów</div>';
 
-  const errs = data.errors || [];
-  $('.srv-errors').innerHTML = errs.length
-    ? errs.slice(0, 40).map((e) => `<div class="srv-row" title="${esc(e.line)}"><span class="srv-row-dim">${esc(e.time ? fmt(e.time) : '')}</span><span class="srv-row-main">${esc(e.container)}</span><span class="srv-row-note">${esc(e.line)}</span></div>`).join('')
-    : '<div class="srv-empty">Brak błędów w logach od startu monitora.</div>';
+  renderErrors($('.srv-errors'), data.errors || []);
 
   const f = data.backups?.frrr || {}, o = data.backups?.odysseus || {}, ts = data.tailscale || {}, dep = data.deploy || {};
   const frrrAge = f.last_ok ? Math.round((Date.now() - toDate(f.last_ok)) / 864e5) : null;
@@ -621,7 +637,8 @@ const serverPanel = makePanel({
     <div class="srv-history"><div class="srv-empty">Ładowanie…</div></div>
     <div class="srv-section"><span>Kontenery</span><span class="srv-updated"></span></div>
     <div class="srv-containers"></div>
-    <div class="srv-section"><span>Błędy w logach</span><span>najnowsze na górze</span></div>
+    <div class="srv-section"><span>Błędy w logach, 7 dni</span><span>najnowsze na górze</span></div>
+    <div class="srv-power-note">Powtórki tego samego błędu są w jednym wpisie. Opisy pisze lokalny model (qwen3-4b) i może się mylić; rozwiń wpis, żeby zobaczyć oryginał.</div>
     <div class="srv-errors"></div>
     <div class="srv-section"><span>Kopie, terminy, wersja</span></div>
     <div class="srv-deadlines"></div>

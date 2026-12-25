@@ -41981,12 +41981,13 @@ body.settings-sidebar-resize-active {
 .srv-core .srv-bar { flex: 1; height: 8px; margin: 0; }
 .srv-core b { width: 4ch; text-align: right; font-variant-numeric: tabular-nums; }
 /* undo the global <details> look, made for chat; its arrow and rotation stay */
-.srv-containers { border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
+.srv-containers, .srv-errors { border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
 .srv-ct, .srv-ct[open] { background: none; border: 0; border-radius: 0; margin: 0; }
 .srv-ct + .srv-ct { border-top: 1px solid var(--border); }
 .srv-ct > summary { background: none; border: 0; color: var(--fg); font-size: inherit; padding: 8px 12px; }
 .srv-ct > summary:hover { background: color-mix(in srgb, var(--fg) 5%, transparent); }
 .srv-ct > .srv-ct-body { display: flex; flex-direction: column; gap: 8px; padding: 0 12px 12px; font-size: inherit; }
+.srv-ct .srv-explain { white-space: normal; opacity: .85; }
 .srv-btn[hidden] { display: none; }
 .srv-shot { font-size: 12px; }
 .srv-shot img { display: block; width: 100%; max-width: 420px; border: 1px solid var(--border); border-radius: 6px; }
