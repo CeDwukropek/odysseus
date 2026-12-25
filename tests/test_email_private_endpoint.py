@@ -83,3 +83,20 @@ def test_wake_skipped_for_other_endpoints(monkeypatch):
     calls = _fake_pc(monkeypatch, [{"pc_up": False}])
     asyncio.run(te.wake_email_model("admin"))
     assert calls == []
+
+
+def test_email_calls_get_a_cpu_sized_timeout(monkeypatch):
+    import asyncio
+    seen = []
+
+    async def fake_call(candidates, messages, **kw):
+        seen.append(kw["timeout"])
+        return "ok"
+
+    monkeypatch.setattr(te, "resolve_email_candidates", lambda owner=None: [("u", "m", {})])
+    monkeypatch.setattr(te, "resolve_task_candidates", lambda **k: [("u", "m", {})])
+    monkeypatch.setattr(te, "wait_for_interactive_quiet", lambda *a: _noop())
+    monkeypatch.setattr(te, "llm_call_async_with_fallback", fake_call)
+    asyncio.run(te.task_llm_call_async([], email=True, timeout=60))
+    asyncio.run(te.task_llm_call_async([], timeout=60))
+    assert seen == [te.EMAIL_MIN_TIMEOUT_S, 60]

@@ -56,6 +56,9 @@ def resolve_task_candidates(
     return candidates
 
 
+EMAIL_MIN_TIMEOUT_S = 600
+
+
 def resolve_email_candidates(owner=None):
     """Private email endpoint (email_endpoint_id / email_model) as the ONLY
     candidate, so mail content never falls back to a cloud model. [] when unset."""
@@ -146,5 +149,8 @@ async def task_llm_call_async(
     if not candidates:
         raise RuntimeError("No LLM endpoint available for background task")
     await wait_for_interactive_quiet("background task LLM")
+    if email:
+        # the private model may run on CPU: ~30 tok/s prompt, minutes per long mail
+        kwargs["timeout"] = max(kwargs.get("timeout") or 0, EMAIL_MIN_TIMEOUT_S)
     kwargs.setdefault("workload", "background")
     return await llm_call_async_with_fallback(candidates, messages=messages, **kwargs)
