@@ -2300,6 +2300,8 @@ async def action_check_email_urgency(owner: str, **kwargs) -> Tuple[str, bool]:
         from pathlib import Path as _P
         from core.database import SessionLocal as _SL, EmailAccount as _EA
         from routes.email_helpers import _imap_connect, _decode_header
+        from src import frrr_report
+        from routes.email_helpers import _extract_text
         from src.llm_core import llm_call_async_with_fallback
 
         # Per-owner state file so multi-user runs don't clobber each other's
@@ -2688,6 +2690,10 @@ async def action_check_email_urgency(owner: str, **kwargs) -> Tuple[str, bool]:
                                     body_snippet = (msg.get_payload(decode=True) or b"").decode("utf-8", errors="ignore")[:1600]
                             except Exception:
                                 body_snippet = ""
+                            if frrr_report.is_report(from_raw, subject):
+                                # the findings list can be longer than the snippet
+                                st, full = conn.uid("FETCH", uid_b, "(BODY.PEEK[])")
+                                body_snippet = _extract_text(_email_mod.message_from_bytes(full[0][1])) if st == "OK" else ""
                             results[-1].update({
                                 "subject": subject,
                                 "from": from_raw,
@@ -2713,7 +2719,8 @@ async def action_check_email_urgency(owner: str, **kwargs) -> Tuple[str, bool]:
             if scan_complete:
                 fully_scanned_account_ids.add(str(acc.id))
 
-            for item in items:
+            # oldest first, so a finding is credited to the report that showed it first
+            for item in sorted(items, key=lambda i: int(i["uid"])):
                 scanned += 1
                 key = item["key"]
                 if item.get("unread"):
@@ -2725,6 +2732,18 @@ async def action_check_email_urgency(owner: str, **kwargs) -> Tuple[str, bool]:
                     continue
                 # Skip uids we couldn't fetch (no subject/from/body).
                 if not item.get("subject") and not item.get("from"):
+                    continue
+                if frrr_report.is_report(item.get("from", ""), item.get("subject", "")):
+                    verdict = {
+                        **frrr_report.judge(item["subject"], item.get("body", ""), int(item["uid"]),
+                                            _P(DATA_DIR) / "frrr_report_seen.json", str(acc.id)),
+                        "tags": [], "spam": False, "subject": item["subject"][:200], "from": "frrr.pl",
+                        "triage_version": TRIAGE_VERSION, "message_id": (item.get("message_id") or "").strip(),
+                        "unread": bool(item.get("unread")), "ts": _time.time(),
+                    }
+                    cache.setdefault("uids", {})[item["uid"]] = verdict
+                    per_uid_scores[key] = verdict
+                    saved_classifications += 1
                     continue
                 # ── LLM-classify. JSON-only response; bullet-proof parse.
                 llm_attempts += 1

@@ -42118,9 +42118,6 @@ body.settings-sidebar-resize-active {
 @media (prefers-reduced-motion: reduce) { #email-lib-modal.em * { transition: none !important; } }
 #email-lib-modal.em .modal-header { gap: 6px; padding-top: 0; padding-bottom: 4px; margin-bottom: 4px; }
 #email-lib-modal.em .em-title { overflow: hidden; text-overflow: ellipsis; }
-#email-lib-modal.em .split-mobile-btn { order: 3; flex: 0 0 34px; width: 34px; height: 34px; padding: 0; font-size: 0; }
-#email-lib-modal.em .split-mobile-btn::after { content: '⬒'; font-size: 16px; }
-#email-lib-modal.em .split-mobile-btn[aria-pressed="true"]::after { content: '▣'; }
 @media (max-width: 600px) {
   #email-lib-modal.em .em-title { font-size: 20px; }
   #email-lib-modal.em #email-lib-accounts .gallery-chip-wrap { max-width: 84px; }

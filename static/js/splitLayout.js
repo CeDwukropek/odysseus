@@ -467,6 +467,7 @@ function startMobileDrag(e, modal) {
 
 function addMobileButton(modal) {
   if (!isPhone() || !modal || modal.classList.contains('hidden')) return;
+  if (modal.id === 'email-lib-modal') return;  // did not work in the mail window
   const header = modal.querySelector(':scope .modal-content .modal-header');
   if (!header || header.querySelector('.split-mobile-btn')) return;
   const btn = document.createElement('button');
