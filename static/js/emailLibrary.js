@@ -23,6 +23,7 @@ import {
   _tryFoldHintSig, _foldSignature, _SIG_ICON, _QUOTE_ICON,
 } from './emailLibrary/signatureFold.js';
 import { state } from './emailLibrary/state.js';
+import { mountAiActivity } from './emailLibrary/aiActivity.js';
 import { getSettings } from './appConfig.js';
 import { collapseSidebarToRail } from './modalSnap.js';
 import { emailApiUrl } from './emailShared.js';
@@ -2680,6 +2681,7 @@ export function openEmailLibrary(opts = {}) {
   `;
 
   document.body.appendChild(modal);
+  mountAiActivity(modal);
   modal.style.display = 'block';
   _renderEmailSyncStatus();
   if (_libSyncTicker) clearInterval(_libSyncTicker);

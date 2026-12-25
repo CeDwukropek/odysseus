@@ -1538,9 +1538,9 @@ async def action_extract_email_events(owner: str, **kwargs) -> Tuple[str, bool]:
         from routes.email_pollers import _run_auto_summarize_once
         account_id = _email_task_account_id(kwargs)
         attempts = [
-            ("3d window, 3 emails", 3, 3, 240),
-            ("3d window, 2 emails", 3, 2, 150),
-            ("1d window, 1 email", 1, 1, 90),
+            ("3d window, 3 emails", 3, 3, 1800),
+            ("3d window, 2 emails", 3, 2, 1200),
+            ("1d window, 1 email", 1, 1, 700),
         ]
         timed_out = []
         last_result = ""
@@ -1554,6 +1554,7 @@ async def action_extract_email_events(owner: str, **kwargs) -> Tuple[str, bool]:
                         days_back=days_back,
                         account_id=account_id,
                         max_process=max_process,
+                        progress_cb=kwargs.get("progress_cb"),
                     ),
                     timeout=timeout,
                 )
