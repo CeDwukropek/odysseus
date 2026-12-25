@@ -2638,6 +2638,14 @@ export function openEmailLibrary(opts = {}) {
                 Clear
               </button>
             </div>
+            <div class="email-quick-filters" id="email-quick-filters" role="group" aria-label="Szybkie filtry">
+              <button type="button" data-filter="all">Wszystkie</button>
+              <button type="button" data-filter="unread">Nieprzeczytane</button>
+              <button type="button" data-filter="tag:urgent">Pilne</button>
+              <button type="button" data-filter="tag:reply-soon">Do odpowiedzi</button>
+              <button type="button" data-filter="tag:action-needed">Do zrobienia</button>
+              <button type="button" data-filter="tag:bills">Rachunki</button>
+            </div>
             <div class="email-search-row" style="display:flex;gap:6px;align-items:flex-start;">
             <div class="email-search-wrap" style="position:relative;flex:1;min-width:140px;">
               <div class="email-lib-chip-bar memory-search-input" id="email-lib-chip-bar" style="width:100%;padding-right:134px;padding-left:26px;display:flex;align-items:center;flex-wrap:wrap;gap:4px;cursor:text;min-height:30px;position:relative;">
@@ -3205,10 +3213,7 @@ function _renderAccountsStrip() {
   // open the wrong account's emails). Each account renders as its own
   // chip; the active one is selected explicitly via _loadAccounts.
   let html = '';
-  // 6px dot — matches the sidebar notification-dot size.
-  const _dotFilled = '<svg width="6" height="6" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="12" r="10"/></svg>';
-  const _dotHollow = '<svg width="6" height="6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><circle cx="12" cy="12" r="9"/></svg>';
-  for (const a of state._libAccounts) {
+    for (const a of state._libAccounts) {
     const active = state._libAccountId === a.id ? ' active' : '';
     const label = a.name || a.from_address || a.imap_user || 'account';
     const unread = _accountUnreadState.get(String(a.id || '')) || {};
@@ -3218,14 +3223,24 @@ function _renderAccountsStrip() {
     const unreadDot = unreadCount > 0
       ? `<span class="email-account-unread-dot" aria-hidden="true"></span>`
       : '';
-    const dot = a.is_default ? _dotFilled : _dotHollow;
+    const dot = a.is_default ? '★' : '☆';
     const dotTitle = a.is_default ? 'Default account' : 'Set as default';
     html += `<span class="gallery-chip-wrap" style="position:relative;display:inline-flex;align-items:center;">`
          + `<button class="memory-toolbar-btn gallery-chip email-account-chip${active}${unreadClass}" data-acc-id="${esc(a.id)}" title="${esc(a.from_address || a.imap_user || '')}${a.is_default ? ' (default)' : ''}${unreadTitle}" style="padding-right:24px;">${unreadDot}<span class="email-account-chip-label">${esc(label)}</span>${unreadCount > 0 ? `<span class="email-account-unread-count">${unreadCount > 999 ? '999+' : unreadCount}</span>` : ''}</button>`
-         + `<button class="email-lib-default-dot${a.is_default ? ' is-default' : ''}" data-set-default="${esc(a.id)}" title="${dotTitle}" aria-label="${dotTitle}" style="position:absolute;right:6px;top:calc(50% - 3px);transform:translateY(-50%);background:none;border:0;padding:0;width:18px;height:18px;cursor:pointer;color:${a.is_default ? 'var(--accent, var(--red))' : 'inherit'};opacity:${a.is_default ? '1' : '0.45'};display:inline-flex;align-items:center;justify-content:center;line-height:0;">${dot}</button>`
+         + `<button class="email-lib-default-dot${a.is_default ? ' is-default' : ''}" data-set-default="${esc(a.id)}" title="${dotTitle}" aria-label="${dotTitle}" style="position:absolute;right:6px;top:50%;transform:translateY(-50%);background:none;border:0;padding:0;width:18px;height:18px;cursor:pointer;color:${a.is_default ? 'var(--accent, var(--red))' : 'inherit'};opacity:${a.is_default ? '1' : '0.45'};display:inline-flex;align-items:center;justify-content:center;line-height:0;">${dot}</button>`
          + `</span>`;
   }
   strip.innerHTML = html;
+  const current = state._libAccounts.find(a => a.id === state._libAccountId);
+  let line = document.getElementById('email-lib-current-account');
+  if (!line) {
+    line = document.createElement('div');
+    line.id = 'email-lib-current-account';
+    strip.closest('.email-accounts-row')?.after(line);
+  }
+  line.textContent = current
+    ? `Oglądasz: ${current.from_address || current.imap_user || current.name} (konto ${state._libAccounts.indexOf(current) + 1} z ${state._libAccounts.length}, naraz widać jedno)`
+    : '';
   strip.querySelectorAll('button[data-acc-id]').forEach(btn => {
     btn.addEventListener('click', async () => {
       state._libAccountId = btn.dataset.accId || null;
@@ -4497,6 +4512,9 @@ function _renderFilterPickerCurrent() {
   const labelEl = btn.querySelector('.email-filter-label');
   if (iconWrap) iconWrap.innerHTML = _filterIcon(value);
   if (labelEl) labelEl.textContent = label;
+  document.querySelectorAll('#email-quick-filters button').forEach(b => {
+    b.setAttribute('aria-pressed', String(b.dataset.filter === value));
+  });
 }
 
 function _initFilterPicker() {
@@ -4506,6 +4524,13 @@ function _initFilterPicker() {
   const menu = document.getElementById('email-filter-menu');
   if (!sel || !picker || !btn || !menu || picker._wired) return;
   picker._wired = true;
+  sel.addEventListener('change', _renderFilterPickerCurrent);
+  document.getElementById('email-quick-filters')?.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-filter]');
+    if (!b) return;
+    sel.value = b.dataset.filter;
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+  });
 
   // Build menu from the hidden <select> contents (preserves optgroup labels).
   const items = [];
