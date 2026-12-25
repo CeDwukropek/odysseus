@@ -7,7 +7,7 @@
 //   - Other static assets (images/fonts/libs): cache-first with bg refresh.
 //   - API / non-GET: never cached.
 // Bump CACHE_NAME whenever the precache list or SW logic changes.
-const CACHE_NAME = 'odysseus-v391-error-explain';
+const CACHE_NAME = 'odysseus-v391-mail-redesign';
 
 // KaTeX resolves these from its own stylesheet, so caching the CSS without them
 // gives offline math fallback glyphs instead of proper typesetting.
@@ -78,6 +78,7 @@ const PRECACHE = [
   '/static/js/emailLibrary/signatureFold.js',
   '/static/js/emailLibrary/state.js',
   '/static/js/emailLibrary/aiActivity.js',
+  '/static/js/emailLibrary/redesign.js',
   '/static/js/notes.js',
   '/static/js/tasks.js',
   '/static/js/calendar.js',

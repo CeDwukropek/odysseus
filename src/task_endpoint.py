@@ -140,7 +140,8 @@ async def task_llm_call_async(
     **kwargs,
 ):
     """Call the shared background-task LLM candidate chain."""
-    candidates = (resolve_email_candidates(owner) if email else []) or resolve_task_candidates(
+    private = resolve_email_candidates(owner) if email else []
+    candidates = private or resolve_task_candidates(
         fallback_url=fallback_url,
         fallback_model=fallback_model,
         fallback_headers=fallback_headers,
@@ -149,7 +150,7 @@ async def task_llm_call_async(
     if not candidates:
         raise RuntimeError("No LLM endpoint available for background task")
     await wait_for_interactive_quiet("background task LLM")
-    if email:
+    if private:
         # the private model may run on CPU: ~30 tok/s prompt, minutes per long mail
         kwargs["timeout"] = max(kwargs.get("timeout") or 0, EMAIL_MIN_TIMEOUT_S)
     kwargs.setdefault("workload", "background")

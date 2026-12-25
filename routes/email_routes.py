@@ -835,6 +835,8 @@ def _email_index_list(owner: str, account_id: str | None, folder: str, filter_: 
         clauses.append("(flags IS NULL OR instr(flags, '\\Seen') = 0)")
     elif filter_ in {"unanswered", "undone"}:
         clauses.append("(flags IS NULL OR instr(flags, '\\Answered') = 0)")
+    elif filter_ == "done":
+        clauses.append("instr(COALESCE(flags, ''), '\\Answered') > 0")
     elif filter_ == "favorites":
         clauses.append("instr(COALESCE(flags, ''), '\\Flagged') > 0")
     elif filter_ not in {"all", "", None}:
@@ -1878,6 +1880,8 @@ def setup_email_routes():
             elif filter_ == "undone":
                 # All emails NOT marked as answered/done (read or unread).
                 status, data = _imap_uid_search(conn, f"(UNANSWERED{from_clause})")
+            elif filter_ == "done":
+                status, data = _imap_uid_search(conn, f"(ANSWERED{from_clause})")
             elif filter_ == "reminders":
                 # Prefer the Odysseus marker header, but include the subject
                 # fallback too. The fallback uses a distinct Odysseus prefix

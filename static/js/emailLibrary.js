@@ -24,6 +24,7 @@ import {
 } from './emailLibrary/signatureFold.js';
 import { state } from './emailLibrary/state.js';
 import { mountAiActivity } from './emailLibrary/aiActivity.js';
+import { mountRedesign, syncRedesign, renderPriorities, groupPriorities, shortDate, SECTIONS } from './emailLibrary/redesign.js';
 import { getSettings } from './appConfig.js';
 import { collapseSidebarToRail } from './modalSnap.js';
 import { emailApiUrl } from './emailShared.js';
@@ -2560,6 +2561,9 @@ export function openEmailLibrary(opts = {}) {
   }
   if (opts.folder) state._libFolder = opts.folder;
   state._libPendingExpandUid = opts.uid || null;
+  // deep links open the plain mailbox; a normal open starts on what needs action
+  state._libView = (opts.uid || opts.folder) ? 'inbox' : 'priority';
+  if (state._libView === 'priority') state._libFolder = 'INBOX';
 
   const modal = document.createElement('div');
   modal.className = 'modal';
@@ -2638,14 +2642,6 @@ export function openEmailLibrary(opts = {}) {
                 Clear
               </button>
             </div>
-            <div class="email-quick-filters" id="email-quick-filters" role="group" aria-label="Szybkie filtry">
-              <button type="button" data-filter="all">Wszystkie</button>
-              <button type="button" data-filter="unread">Nieprzeczytane</button>
-              <button type="button" data-filter="tag:urgent">Pilne</button>
-              <button type="button" data-filter="tag:reply-soon">Do odpowiedzi</button>
-              <button type="button" data-filter="tag:action-needed">Do zrobienia</button>
-              <button type="button" data-filter="tag:bills">Rachunki</button>
-            </div>
             <div class="email-search-row" style="display:flex;gap:6px;align-items:flex-start;">
             <div class="email-search-wrap" style="position:relative;flex:1;min-width:140px;">
               <div class="email-lib-chip-bar memory-search-input" id="email-lib-chip-bar" style="width:100%;padding-right:134px;padding-left:26px;display:flex;align-items:center;flex-wrap:wrap;gap:4px;cursor:text;min-height:30px;position:relative;">
@@ -2690,6 +2686,11 @@ export function openEmailLibrary(opts = {}) {
 
   document.body.appendChild(modal);
   mountAiActivity(modal);
+  mountRedesign(modal, { setView: _setView, closeReader: _closeReader });
+  syncRedesign(modal, state._libView);
+  modal.querySelector('#email-lib-search')?.addEventListener('input', (e) => {
+    if (state._libView === 'priority' && e.target.value) _setView('inbox');
+  }, { capture: true });
   modal.style.display = 'block';
   _renderEmailSyncStatus();
   if (_libSyncTicker) clearInterval(_libSyncTicker);
@@ -3231,16 +3232,6 @@ function _renderAccountsStrip() {
          + `</span>`;
   }
   strip.innerHTML = html;
-  const current = state._libAccounts.find(a => a.id === state._libAccountId);
-  let line = document.getElementById('email-lib-current-account');
-  if (!line) {
-    line = document.createElement('div');
-    line.id = 'email-lib-current-account';
-    strip.closest('.email-accounts-row')?.after(line);
-  }
-  line.textContent = current
-    ? `Oglądasz: ${current.from_address || current.imap_user || current.name} (konto ${state._libAccounts.indexOf(current) + 1} z ${state._libAccounts.length}, naraz widać jedno)`
-    : '';
   strip.querySelectorAll('button[data-acc-id]').forEach(btn => {
     btn.addEventListener('click', async () => {
       state._libAccountId = btn.dataset.accId || null;
@@ -4512,9 +4503,6 @@ function _renderFilterPickerCurrent() {
   const labelEl = btn.querySelector('.email-filter-label');
   if (iconWrap) iconWrap.innerHTML = _filterIcon(value);
   if (labelEl) labelEl.textContent = label;
-  document.querySelectorAll('#email-quick-filters button').forEach(b => {
-    b.setAttribute('aria-pressed', String(b.dataset.filter === value));
-  });
 }
 
 function _initFilterPicker() {
@@ -4524,13 +4512,6 @@ function _initFilterPicker() {
   const menu = document.getElementById('email-filter-menu');
   if (!sel || !picker || !btn || !menu || picker._wired) return;
   picker._wired = true;
-  sel.addEventListener('change', _renderFilterPickerCurrent);
-  document.getElementById('email-quick-filters')?.addEventListener('click', (e) => {
-    const b = e.target.closest('button[data-filter]');
-    if (!b) return;
-    sel.value = b.dataset.filter;
-    sel.dispatchEvent(new Event('change', { bubbles: true }));
-  });
 
   // Build menu from the hidden <select> contents (preserves optgroup labels).
   const items = [];
@@ -4723,6 +4704,7 @@ async function _loadEmails({ force = false, useCache = true } = {}) {
 
   const grid = document.getElementById('email-lib-grid');
   if (!grid) { if (seq === _libLoadSeq) state._libLoading = false; return; }
+  if (state._libView === 'priority') return _loadPriorities(seq, grid);
 
   // SWR: when loading the first page of a real folder with no search,
   // paint the cached list immediately (no spinner, no blank grid) and
@@ -4848,6 +4830,54 @@ async function _loadEmails({ force = false, useCache = true } = {}) {
       grid.innerHTML = `<div class="email-loading">${_esc(msg)}${_emailSetupHintHtml()}</div>`;
       _wireEmailSetupHint(grid);
     }
+  } finally {
+    if (seq === _libLoadSeq) state._libLoading = false;
+  }
+}
+
+function _setView(view) {
+  state._libView = view;
+  state._libFilter = view === 'done' ? 'done' : 'all';
+  if (view !== 'inbox') state._libFolder = 'INBOX';
+  const folderEl = document.getElementById('email-lib-folder');
+  if (folderEl) folderEl.value = state._libFolder;
+  const filterEl = document.getElementById('email-lib-filter');
+  if (filterEl) filterEl.value = view === 'done' ? 'all' : state._libFilter;
+  _renderFilterPickerCurrent();
+  syncRedesign(document.getElementById('email-lib-modal'), view);
+  state._libEmails = [];
+  _loadEmailsFresh();
+}
+
+function _closeReader() {
+  document.querySelectorAll('#email-lib-grid .doclib-card.doclib-card-expanded').forEach(card => {
+    const em = state._libEmails.find(e => String(e.uid) === String(card.dataset.uid));
+    if (em) _toggleCardPreview(card, em);
+  });
+}
+
+async function _loadPriorities(seq, grid) {
+  const account = state._libAccountId || '';
+  const spinner = state._libEmails.length ? null : _renderEmailLoading(grid);
+  try {
+    const tags = SECTIONS.flatMap(s => s.tags);
+    const results = await Promise.all(tags.map(async (tag) => {
+      const res = await fetch(`${API_BASE}/api/email/list?folder=INBOX${_acct()}&limit=30&offset=0&filter=tag:${tag}`);
+      const data = await res.json();
+      if (!res.ok || data.error) throw new Error(data.error || res.status);
+      return [tag, data.emails || []];
+    }));
+    if (seq !== _libLoadSeq || account !== (state._libAccountId || '')) return;
+    spinner?.destroy?.();
+    state._libEmails = groupPriorities(Object.fromEntries(results));
+    state._libTotal = state._libEmails.length;
+    _renderGrid();
+    _setEmailSyncStatus({ updatedAt: new Date().toISOString(), source: 'imap', loading: false });
+  } catch (e) {
+    if (seq !== _libLoadSeq) return;
+    spinner?.destroy?.();
+    grid.innerHTML = '<div class="em-empty"><strong>Nie udało się wczytać priorytetów</strong><button type="button" class="em-more-btn">Otwórz skrzynkę</button></div>';
+    grid.querySelector('button').addEventListener('click', () => _setView('inbox'));
   } finally {
     if (seq === _libLoadSeq) state._libLoading = false;
   }
@@ -4988,6 +5018,15 @@ function _renderGrid() {
 
   // 'recent' is the default order from the API. Date stays the primary
   // grouping; unread/favorite priorities float inside each date section.
+  if (state._libView === 'priority' && !_libSearchInFlight) {
+    renderPriorities(grid, filtered, {
+      account: state._libAccountId,
+      createCard: _createCard,
+      rerender: _renderGrid,
+      openInbox: () => _setView('inbox'),
+    });
+    return;
+  }
   filtered = _dateGroupEmailsWithPinned([...filtered], state._libSort);
 
   if (filtered.length === 0) {
@@ -5072,6 +5111,39 @@ function _renderGrid() {
   }
 }
 
+async function _postDone(uid, folder, account, done) {
+  const action = done ? 'mark-answered' : 'clear-answered';
+  const res = await fetch(`${API_BASE}/api/email/${action}/${uid}?folder=${encodeURIComponent(folder)}${account}`, { method: 'POST' });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data.success === false) throw new Error(data.error || res.status);
+}
+
+function _dropFromView(em, done, folder, account) {
+  const view = state._libView;
+  if (!((view === 'priority' && done) || (view === 'done' && !done))) return;
+  const at = state._libEmails.indexOf(em);
+  if (at < 0) return;
+  state._libEmails.splice(at, 1);
+  _renderGrid();
+  showToast(done ? 'Oznaczone jako gotowe' : 'Przywrócone', {
+    duration: 5000,
+    action: 'Cofnij',
+    onAction: async () => {
+      try {
+        await _postDone(em.uid, folder, account, !done);
+        em.is_answered = !done;
+        if (state._libView === view && account === _acct()) {
+          state._libEmails.splice(at, 0, em);
+          _renderGrid();
+        }
+      } catch (err) {
+        console.error(err);
+        showToast('Nie udało się cofnąć');
+      }
+    },
+  });
+}
+
 function _createCard(em) {
   const card = document.createElement('div');
   let cls = 'doclib-card memory-item';
@@ -5118,6 +5190,12 @@ function _createCard(em) {
     senderAddress = em.from_address || '';
   }
   const color = _senderColor(senderName);
+  const avatar = document.createElement('span');
+  avatar.className = 'em-avatar';
+  avatar.setAttribute('aria-hidden', 'true');
+  avatar.style.setProperty('--em-avatar', color);
+  avatar.textContent = _initials(senderName);
+  card.appendChild(avatar);
 
   let dateStr = '';
   if (em.date) {
@@ -5194,6 +5272,7 @@ function _createCard(em) {
       // Use the visible class as source of truth — em.is_answered could
       // be stale from a background sync, which would leave the user
       // clicking and seeing no UI change.
+      const account = _acct();
       const wasActive = doneCheck.classList.contains('active');
       const newState = !wasActive;
       em.is_answered = newState;
@@ -5213,15 +5292,27 @@ function _createCard(em) {
       }
       try {
         if (newState) {
-          await fetch(`${API_BASE}/api/email/mark-answered/${em.uid}?folder=${encodeURIComponent(cardFolder)}${_acct()}`, { method: 'POST' });
-          await fetch(`${API_BASE}/api/email/mark-read/${em.uid}?folder=${encodeURIComponent(cardFolder)}${_acct()}`, { method: 'POST' });
+          await _postDone(em.uid, cardFolder, account, true);
+          await fetch(`${API_BASE}/api/email/mark-read/${em.uid}?folder=${encodeURIComponent(cardFolder)}${account}`, { method: 'POST' });
         } else {
-          await fetch(`${API_BASE}/api/email/clear-answered/${em.uid}?folder=${encodeURIComponent(cardFolder)}${_acct()}`, { method: 'POST' });
+          await _postDone(em.uid, cardFolder, account, false);
         }
-      } catch (err) { console.error(err); }
+        _dropFromView(em, newState, cardFolder, account);
+      } catch (err) {
+        console.error(err);
+        em.is_answered = wasActive;
+        doneCheck.classList.toggle('active', wasActive);
+        showToast('Nie udało się zapisać. Spróbuj ponownie.');
+      }
     };
     doneCheck.addEventListener('click', _toggleDone);
-    titleRow.appendChild(doneCheck);
+    doneCheck.setAttribute('role', 'button');
+    doneCheck.setAttribute('tabindex', '0');
+    doneCheck.setAttribute('aria-label', doneCheck.title);
+    doneCheck.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); doneCheck.click(); }
+    });
+    card._doneCheck = doneCheck;
     if (!em.is_read) {
       const dot = document.createElement('span');
       dot.className = 'email-card-unread-dot';
@@ -5279,10 +5370,11 @@ function _createCard(em) {
     ? `<span class="email-folder-chip" title="${_esc(cardFolder)}">${_esc(prettyFolder)}</span>`
     : '';
   const senderPrefix = isSentFolderEarly ? 'to ' : '';
-  meta.innerHTML = `${sentChip}${folderChip}<span class="email-meta-sender" data-email="${_esc(senderAddress || '')}" data-name="${_esc(senderName || '')}"><span style="opacity:0.55">${senderPrefix}</span><span style="color:${color};font-weight:600">${_esc(senderName)}</span></span><span class="email-meta-sep"> · </span><span class="email-meta-date">${_esc(dateStr)}</span>`;
+  meta.innerHTML = `${sentChip}${folderChip}<span class="email-meta-sender" data-email="${_esc(senderAddress || '')}" data-name="${_esc(senderName || '')}"><span style="opacity:0.55">${senderPrefix}</span><span style="color:${color};font-weight:600">${_esc(senderName)}</span></span><span class="email-meta-sep"> · </span><span class="email-meta-date" title="${_esc(dateStr)}">${_esc(shortDate(em.date))}</span>`;
   content.appendChild(meta);
 
   card.appendChild(content);
+  if (card._doneCheck) card.appendChild(card._doneCheck);
 
   // Per-card menu button (... menu)
   if (!state._selectMode) {
