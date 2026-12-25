@@ -141,7 +141,38 @@ def test_server_history_is_relayed(monkeypatch):
     assert calls == [("GET", "172.23.0.1", "/api/history")]
 
 
-@pytest.mark.parametrize("method,path", [("get", "/pc"), ("get", "/backup"), ("get", "/server"), ("get", "/server/history"), ("post", "/pc/on"), ("post", "/backup/run")])
+def test_container_actions_and_views_are_relayed(monkeypatch):
+    client, calls = make_client(monkeypatch, lambda r: httpx.Response(200, json={"ok": True}))
+    base = "/api/server-panels/server/containers/"
+    for action in ("start", "stop", "restart"):
+        assert client.post(f"{base}n8n-sandbox/{action}").status_code == 200
+    for view in ("logs", "shot"):
+        assert client.get(f"{base}n8n-sandbox/{view}").status_code == 200
+    assert calls == [(m, "172.23.0.1", f"/api/containers/n8n-sandbox/{a}") for m, a in
+                     (("POST", "start"), ("POST", "stop"), ("POST", "restart"), ("GET", "logs"), ("GET", "shot"))]
+    calls.clear()
+    assert client.post(f"{base}n8n-sandbox/rm").status_code == 404
+    assert client.post(f"{base}-f/stop").status_code == 404
+    assert client.post(f"{base}a%3Fb/stop").status_code == 404
+    assert calls == []
+
+
+def test_container_refusal_from_the_monitor_reaches_the_window(monkeypatch):
+    client, _ = make_client(monkeypatch, lambda r: httpx.Response(409, json={"detail": "nie da się"}))
+    r = client.post("/api/server-panels/server/containers/odysseus-odysseus-1/stop")
+    assert r.status_code == 409 and r.json()["detail"] == "nie da się"
+
+
+@pytest.mark.parametrize("method,action", [("post", "stop"), ("post", "restart"), ("get", "logs"), ("get", "shot")])
+def test_the_agent_cannot_touch_containers(monkeypatch, method, action):
+    client, calls = make_client(monkeypatch, upstream)  # require_admin passes, as it does for the internal token
+    r = getattr(client, method)(f"/api/server-panels/server/containers/a/{action}",
+                                headers={panels.INTERNAL_TOOL_HEADER: "x"})
+    assert r.status_code == 403 and calls == []
+
+
+@pytest.mark.parametrize("method,path", [("get", "/pc"), ("get", "/backup"), ("get", "/server"), ("get", "/server/history"), ("post", "/pc/on"), ("post", "/backup/run"),
+                                         ("post", "/server/containers/a/stop"), ("get", "/server/containers/a/logs")])
 def test_every_route_is_admin_only(monkeypatch, method, path):
     client, calls = make_client(monkeypatch, upstream, admin=False)
     assert getattr(client, method)("/api/server-panels" + path).status_code == 403

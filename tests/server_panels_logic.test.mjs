@@ -32,6 +32,7 @@ test('containerState separates crashes from clean stops', () => {
   assert.deepEqual(containerState(c), ['ok', 'Działa']);
   assert.deepEqual(containerState({ ...c, health: 'unhealthy' }), ['err', 'Unhealthy']);
   assert.deepEqual(containerState({ ...c, state: 'exited', exit_code: 143 }), ['idle', 'Zatrzymany']);
+  assert.deepEqual(containerState({ ...c, state: 'exited', exit_code: 137, stopped: true }), ['idle', 'Zatrzymany']);
   assert.deepEqual(containerState({ ...c, state: 'exited', exit_code: 255 }), ['err', 'Padł (kod 255)']);
   assert.deepEqual(containerState({ ...c, state: 'exited', exit_code: 137, oom: true }), ['err', 'Zabity (OOM)']);
 });

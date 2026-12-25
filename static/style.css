@@ -5674,6 +5674,7 @@ body.bg-pattern-sparkles {
       #frrr-modal,
       #vault-modal,
       #pc-modal,
+      #server-modal,
       #buses-modal,
       #memory-modal,
       #doclib-modal,
@@ -7423,6 +7424,7 @@ pre { background: var(--code-bg, var(--hl-bg, #282c34)) !important; }
       #frrr-modal .modal-content,
       #vault-modal .modal-content,
       #pc-modal .modal-content,
+      #server-modal .modal-content,
       #buses-modal .modal-content,
       #calendar-modal .modal-content,
       #memory-modal .memory-modal-content,
@@ -7482,6 +7484,7 @@ pre { background: var(--code-bg, var(--hl-bg, #282c34)) !important; }
       #frrr-modal .modal-content,
       #vault-modal .modal-content,
       #pc-modal .modal-content,
+      #server-modal .modal-content,
       #buses-modal .modal-content {
         /* vh-first as fallback for very old browsers, then dvh wins so
            the modal shrinks/grows with the mobile URL bar. Wrong order
@@ -7503,6 +7506,7 @@ pre { background: var(--code-bg, var(--hl-bg, #282c34)) !important; }
       #frrr-modal,
       #vault-modal,
       #pc-modal,
+      #server-modal,
       #buses-modal {
         padding-top: 0 !important;
         align-items: stretch !important;
@@ -7518,6 +7522,7 @@ pre { background: var(--code-bg, var(--hl-bg, #282c34)) !important; }
       #frrr-modal .modal-content,
       #vault-modal .modal-content,
       #pc-modal .modal-content,
+      #server-modal .modal-content,
       #buses-modal .modal-content {
         display: flex !important;
         flex-direction: column !important;
@@ -7526,6 +7531,7 @@ pre { background: var(--code-bg, var(--hl-bg, #282c34)) !important; }
       #frrr-modal .modal-body,
       #vault-modal .modal-body,
       #pc-modal .modal-body,
+      #server-modal .modal-body,
       #buses-modal .modal-body {
         flex: 1 1 auto !important;
         min-height: 0 !important;
@@ -41969,6 +41975,21 @@ body.settings-sidebar-resize-active {
 @media (max-width: 768px) {
   .srv-log { max-height: 65dvh; font-size: 13px; }
 }
+.srv-cores { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 6px 20px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); padding: 10px 12px; font-size: 12px; }
+.srv-cores:empty { display: none; }
+.srv-core { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.srv-core .srv-bar { flex: 1; height: 8px; margin: 0; }
+.srv-core b { width: 4ch; text-align: right; font-variant-numeric: tabular-nums; }
+/* undo the global <details> look, made for chat; its arrow and rotation stay */
+.srv-containers { border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
+.srv-ct, .srv-ct[open] { background: none; border: 0; border-radius: 0; margin: 0; }
+.srv-ct + .srv-ct { border-top: 1px solid var(--border); }
+.srv-ct > summary { background: none; border: 0; color: var(--fg); font-size: inherit; padding: 8px 12px; }
+.srv-ct > summary:hover { background: color-mix(in srgb, var(--fg) 5%, transparent); }
+.srv-ct > .srv-ct-body { display: flex; flex-direction: column; gap: 8px; padding: 0 12px 12px; font-size: inherit; }
+.srv-btn[hidden] { display: none; }
+.srv-shot { font-size: 12px; }
+.srv-shot img { display: block; width: 100%; max-width: 420px; border: 1px solid var(--border); border-radius: 6px; }
 .srv-history, .srv-now { border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
 .srv-row { display: flex; align-items: center; gap: 10px; padding: 8px 12px; flex-wrap: wrap; }
 .srv-row + .srv-row { border-top: 1px solid var(--border); }

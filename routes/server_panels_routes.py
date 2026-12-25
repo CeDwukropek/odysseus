@@ -2,27 +2,37 @@
 the whole-server monitor and the vault move plans the agent proposed (they run only when approved here).
 
 Odysseus only relays: the backup and monitor services run on the host (~/server-ops/ops/frrr-backup-api.py,
-server-monitor-api.py; the monitor is read-only, so the agent can't change the server through it),
+server-monitor-api.py; it can start, stop and restart containers, but only for a person: see require_person),
 pc-power is a container on the odysseus_default network. Every call is admin-only, because the buttons
 power a real computer on and off. Each upstream failing is reported in its own section, so a stuck
 GPU readout never blanks the power state.
 """
 import asyncio
 import os
+import re
 import time
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from core.middleware import require_admin
+from core.middleware import INTERNAL_TOOL_HEADER, require_admin
 from src import vault
 
+CONTAINER_NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*")
 TIMEOUT = httpx.Timeout(8.0, connect=3.0)
 
 
 class HoldRequest(BaseModel):
     minutes: int = Field(60, ge=1, le=180)
+
+
+def require_person(request: Request):
+    """Admin, and not the agent: its loopback calls pass require_admin with the internal token.
+    Container logs can hold secrets and text written by strangers, and a stopped container is an outage."""
+    if INTERNAL_TOOL_HEADER in request.headers:
+        raise HTTPException(status_code=403, detail="Kontenerami steruje tylko człowiek w oknie Serwer.")
+    require_admin(request)
 
 
 def _upstreams():
@@ -136,6 +146,26 @@ def setup_server_panels_routes(transport=None):
     async def server_history(request: Request):
         require_admin(request)
         return _raise_on_error(await call("monitor", "GET", "/api/history"))
+
+    def _container_path(name, action):
+        if not CONTAINER_NAME.fullmatch(name):
+            raise HTTPException(status_code=404, detail="Nieznany kontener.")
+        return f"/api/containers/{name}/{action}"
+
+    @router.get("/server/containers/{name}/{view}")
+    async def container_view(name: str, view: str, request: Request):
+        require_person(request)
+        if view not in ("logs", "shot"):
+            raise HTTPException(status_code=404, detail="Nieznany widok.")
+        return _raise_on_error(await call("monitor", "GET", _container_path(name, view), timeout=60))
+
+    @router.post("/server/containers/{name}/{action}")
+    async def container_action(name: str, action: str, request: Request):
+        require_person(request)
+        if action not in ("start", "stop", "restart"):
+            raise HTTPException(status_code=404, detail="Nieznana akcja.")
+        # the monitor gives the container 30 s to finish and then re-reads the list
+        return _raise_on_error(await call("monitor", "POST", _container_path(name, action), timeout=100))
 
     @router.get("/vault")
     def vault_plans(request: Request):

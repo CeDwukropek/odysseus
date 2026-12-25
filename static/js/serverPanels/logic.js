@@ -27,6 +27,7 @@ export function containerState(c) {
     return ['ok', 'Działa'];
   }
   if (c.state === 'restarting') return ['run', 'Restartuje się'];
+  if (c.stopped) return ['idle', 'Zatrzymany'];  // stopped from the window: 137 here is not a crash
   if (c.oom) return ['err', 'Zabity (OOM)'];
   if (c.state === 'exited' && ![0, 143].includes(c.exit_code)) return ['err', `Padł (kod ${c.exit_code})`];
   return ['idle', c.state === 'created' ? 'Utworzony' : 'Zatrzymany'];

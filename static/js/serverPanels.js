@@ -7,7 +7,8 @@
  *    card is busy with (each compute process with its command line, e.g. a training run) and power buttons.
  *  - "Serwer": containers, RAM, disk, load and temperature, errors from container logs, backup ages,
  *    the Tailscale key deadline, the running Odysseus version and cron results, plus 7 days of RAM/CPU
- *    history (sysstat, 10-min averages). Read-only.
+ *    history (sysstat, 10-min averages). A container row unfolds into its log, a preview of its web page
+ *    and start/stop/restart buttons.
  *
  * Both windows poll while open; nothing runs in the background when they are closed.
  */
@@ -407,11 +408,82 @@ export const SERVER_ICON_PATHS = '<rect width="20" height="8" x="2" y="2" rx="2"
 
 const sectionError = (v) => (v && v.error ? errorBox(v.error) : '');
 
-function containerRow(c) {
-  const st = containerState(c);
+const ACTIONS = {
+  start: ['Włącz', 'Włączanie…'], restart: ['Restartuj', 'Restartowanie…'], stop: ['Zatrzymaj', 'Zatrzymywanie…'],
+};
+const SELF = 'odysseus-odysseus-1';
+let pending = null;  // { name, action } while docker works on it
+
+function containerSummary(c) {
+  const st = pending?.name === c.name ? ['run', ACTIONS[pending.action][1]] : containerState(c);
   const since = c.state === 'running' ? `od ${daysAgo(c.started)}` : c.finished && !c.finished.startsWith('0001') ? `${daysAgo(c.finished)}` : '';
-  const note = [c.mem ? `RAM ${c.mem}` : '', c.restarts ? `restartów: ${c.restarts}` : '', since].filter(Boolean).join(' · ');
-  return `<div class="srv-row"><span class="srv-row-main">${esc(c.name)}</span>${badge(st)}<span class="srv-row-note">${esc(note)}</span></div>`;
+  const note = [c.cpu_pct ? `CPU ${c.cpu_pct}` : '', c.mem ? `RAM ${c.mem}` : '', c.restarts ? `restartów: ${c.restarts}` : '', since].filter(Boolean).join(' · ');
+  return `<span class="srv-row-main">${esc(c.name)}</span>${badge(st)}<span class="srv-row-note">${esc(note)}</span>`;
+}
+
+function makeContainerRow(name) {
+  const row = document.createElement('details');
+  row.className = 'srv-ct';
+  row.dataset.name = name;
+  row.innerHTML = `<summary class="srv-row"></summary>
+    <div class="srv-ct-body">
+      <div class="srv-actions">${Object.entries(ACTIONS).map(([a, [label]]) =>
+        `<button class="srv-btn${a === 'stop' ? ' srv-danger' : ''}" data-srv-action="${a}:${esc(name)}">${label}</button>`).join('')}</div>
+      <div class="srv-shot" hidden></div>
+      <pre class="srv-log" tabindex="0" aria-label="Log kontenera ${esc(name)}">Ładowanie…</pre>
+    </div>`;
+  row.addEventListener('toggle', () => { if (row.open) { loadLog(row); loadShot(row); } });
+  return row;
+}
+
+async function loadLog(row) {
+  const log = row.querySelector('.srv-log');
+  const r = await api(`/server/containers/${row.dataset.name}/logs`);
+  const text = r.ok ? r.body.log || '(pusto)' : r.body.detail || `Błąd ${r.status}`;
+  if (log.textContent === text) return;  // keeps a text selection alive between polls
+  const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 5;
+  log.textContent = text;
+  if (atEnd) log.scrollTop = log.scrollHeight;
+}
+
+async function loadShot(row) {
+  const box = row.querySelector('.srv-shot');
+  box.hidden = row.dataset.web !== '1';
+  if (box.hidden) return;
+  if (!box.querySelector('img')) box.textContent = 'Robię podgląd strony…';
+  const r = await api(`/server/containers/${row.dataset.name}/shot`);
+  if (r.ok && !r.body.image) { box.hidden = true; return; }  // a database or a bare API: the log is the preview
+  if (!r.ok) { box.textContent = r.body.detail || `Błąd ${r.status}`; return; }
+  const img = new Image();
+  img.src = r.body.image;
+  img.alt = `Strona kontenera ${row.dataset.name}`;
+  box.replaceChildren(img);
+}
+
+/** Updates rows in place: rebuilding them on every poll would fold the open logs and reset their scroll. */
+function renderContainers(box, cs, busy) {
+  const rows = new Map([...box.querySelectorAll('.srv-ct')].map((r) => [r.dataset.name, r]));
+  const next = cs.map((c) => {
+    const row = rows.get(c.name) || makeContainerRow(c.name);
+    const running = c.state === 'running' || c.state === 'restarting';
+    row.dataset.web = c.web && running ? '1' : '';
+    row.querySelector('summary').innerHTML = containerSummary(c);
+    const show = { start: !running, restart: running, stop: running && c.name !== SELF };
+    row.querySelectorAll('[data-srv-action]').forEach((b) => {
+      b.hidden = !show[b.dataset.srvAction.split(':')[0]];
+      b.disabled = busy;
+    });
+    if (row.open) loadLog(row);
+    return row;
+  });
+  const order = cs.map((c) => c.name).join();
+  if (box.dataset.order !== order || !box.querySelector('.srv-ct')) box.replaceChildren(...next);
+  box.dataset.order = order;
+}
+
+function coresHtml(cpu) {
+  if (!cpu.cores) return cpu.error ? errorBox(cpu.error) : '';
+  return cpu.cores.map((p, i) => `<div class="srv-core"><span>Rdzeń ${i + 1}</span>${bar(p, p > 85 ? 'srv-hot' : '')}<b>${Math.round(p)}%</b></div>`).join('');
 }
 
 function deadline(label, when, hint, bad) {
@@ -484,11 +556,11 @@ async function loadHistory(root) {
   drawHistory(root);
 }
 
-export function renderServer(root, data, error) {
+export function renderServer(root, data, error, busy) {
   const $ = (sel) => root.querySelector(sel);
   loadHistory(root);
   if (error || !data) { $('.srv-tiles').innerHTML = errorBox(error || 'Brak danych'); return; }
-  const m = data.memory || {}, d = data.disk || {}, l = data.load || {}, t = data.temps || {};
+  const m = data.memory || {}, d = data.disk || {}, l = data.load || {}, t = data.temps || {}, cpu = data.cpu || {};
   const cs = Array.isArray(data.containers) ? data.containers : [];
   const broken = cs.filter((c) => containerState(c)[0] === 'err');
   const ramPct = m.total ? 100 * (m.total - m.available) / m.total : 0;
@@ -496,17 +568,23 @@ export function renderServer(root, data, error) {
 
   $('.srv-alerts').innerHTML = (data.alerts || []).map((a) => `<div class="srv-error">${esc(a)}</div>`).join('');
   $('.srv-tiles').innerHTML = [
+    tile('CPU', cpu.pct == null ? '–' : `${Math.round(cpu.pct)}%${bar(cpu.pct, cpu.pct > 85 ? 'srv-hot' : '')}`,
+      esc(cpu.error || l.error || `obciążenie ${l['1'].toFixed(2)} na ${l.cpus} rdz.`)),
+    tile('Moc CPU', cpu.watts == null ? '–' : `${cpu.watts.toFixed(1).replace('.', ',')} W`,
+      cpu.watts == null ? 'brak dostępu do czujnika' : 'sam procesor, bez reszty serwera'),
+    tile('Temperatura', t.coretemp != null ? `${Math.round(t.coretemp)}°C` : '–', esc(t.nvme != null ? `CPU · NVMe ${Math.round(t.nvme)}°C` : 'CPU')),
     tile('RAM', m.error ? '–' : `${fmtBytes(m.total - m.available)} / ${fmtBytes(m.total)}${bar(ramPct, ramPct > 85 ? 'srv-hot' : '')}`,
       esc(m.error || (m.swap_used ? `swap: ${fmtBytes(m.swap_used)}` : 'swap nieużywany'))),
     tile('Dysk', d.error ? '–' : `${d.pct}%${bar(d.pct, d.pct > 80 ? 'srv-hot' : '')}`,
       esc(d.error || `wolne ${fmtBytes(d.free)}${images ? ` · obrazy Docker ${images.size}, do odzyskania ${images.reclaimable}` : ''}`)),
-    tile('CPU', l.error ? '–' : `${l['1'].toFixed(2)}`, esc(l.error || `obciążenie (1 min) na ${l.cpus} rdz.${t.coretemp != null ? ` · ${Math.round(t.coretemp)}°C` : ''}${t.nvme != null ? ` · NVMe ${Math.round(t.nvme)}°C` : ''}`)),
     tile('Kontenery', data.containers?.error ? '–' : `${cs.filter((c) => c.state === 'running').length} / ${cs.length}`,
       broken.length ? `<span class="srv-err-text">${esc(`${broken.length} z problemem`)}</span>` : 'działające / wszystkie'),
   ].join('');
 
+  $('.srv-cores').innerHTML = coresHtml(cpu);
   $('.srv-updated').textContent = data.time ? `pomiar ${fmtTime(data.time)}` : '';
-  $('.srv-containers').innerHTML = sectionError(data.containers) || cs.map(containerRow).join('') || '<div class="srv-empty">Brak kontenerów</div>';
+  if (cs.length) renderContainers($('.srv-containers'), cs, busy);
+  else $('.srv-containers').innerHTML = sectionError(data.containers) || '<div class="srv-empty">Brak kontenerów</div>';
 
   const errs = data.errors || [];
   $('.srv-errors').innerHTML = errs.length
@@ -534,10 +612,11 @@ const serverPanel = makePanel({
   title: 'Serwer',
   icon: SERVER_ICON_PATHS,
   path: '/server',
-  pollMs: 15000,
+  pollMs: 5000,
   skeleton: `
     <div class="srv-alerts"></div>
     <div class="srv-tiles"><div class="srv-empty">Ładowanie…</div></div>
+    <div class="srv-cores"></div>
     <div class="srv-section"><span>Historia, 7 dni</span><span>średnie z 10 min (sysstat)</span></div>
     <div class="srv-history"><div class="srv-empty">Ładowanie…</div></div>
     <div class="srv-section"><span>Kontenery</span><span class="srv-updated"></span></div>
@@ -549,7 +628,23 @@ const serverPanel = makePanel({
     <div class="srv-section"><span>Zadania cron</span><span>ostatnia linia logu</span></div>
     <div class="srv-cron"></div>`,
   render: renderServer,
-  onAction: () => {},
+  onAction: (value, act) => {
+    const [action, name] = value.split(':');
+    const [label, doing] = ACTIONS[action];
+    const warning = name === SELF ? '\n\nOkno straci połączenie na kilkanaście sekund, a trwające odpowiedzi czatu się przerwą.' : '';
+    if (action !== 'start' && !confirm(`${label} kontener ${name}?${warning}`)) return;
+    act(async () => {
+      pending = { name, action };
+      const row = document.querySelector(`#server-modal .srv-ct[data-name="${name}"]`);
+      row?.querySelector('.srv-badge')?.replaceWith(document.createRange().createContextualFragment(badge(['run', doing])));
+      row?.querySelectorAll('[data-srv-action]').forEach((b) => { b.disabled = true; });
+      try {
+        return await api(`/server/containers/${name}/${action}`, { method: 'POST' });
+      } finally {
+        pending = null;
+      }
+    });
+  },
 });
 
 // ---- Porządki w vaulcie ----
