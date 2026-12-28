@@ -4,7 +4,7 @@ import json
 import uuid
 import logging
 import re
-from typing import Dict, Any, Optional
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Request, HTTPException, Depends
 
@@ -14,6 +14,7 @@ from src.auth_helpers import effective_user, require_chat_api_token_scope
 from src.topic_analyzer import analyze_topics
 from src.upload_handler import reserve_message_upload_references
 from src.tool_approval_scopes import sanitize_client_message_metadata
+from src.tool_approvals import tool_approval_store
 from routes.session_routes import (
     _message_role,
     _message_text,
@@ -101,6 +102,31 @@ def _merge_continue_rows_to_delete(db_messages, db1, db2):
     return to_delete
 
 
+def _mark_dead_approvals(entries: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Flag unanswered approval cards the server no longer holds (expired, superseded, restarted).
+
+    Copies what it changes: entries can share metadata with the live session.
+    """
+    for entry in entries:
+        metadata = entry.get("metadata") or {}
+        events = metadata.get("tool_events")
+        if not isinstance(events, list):
+            continue
+        marked = []
+        for event in events:
+            ask = event.get("ask_user") if isinstance(event, dict) else None
+            if (
+                isinstance(ask, dict)
+                and ask.get("kind") == "tool_approval"
+                and not ask.get("resolved")
+                and tool_approval_store.peek(ask.get("approval_id")) is None
+            ):
+                event = {**event, "ask_user": {**ask, "expired": True}}
+            marked.append(event)
+        entry["metadata"] = {**metadata, "tool_events": marked}
+    return entries
+
+
 def setup_history_routes(session_manager, upload_handler=None) -> APIRouter:
     router = APIRouter(
         tags=["history"],
@@ -179,7 +205,7 @@ def setup_history_routes(session_manager, upload_handler=None) -> APIRouter:
                     if not (entry.get("metadata") or {}).get("hidden")
                 ]
                 return {
-                    "history": history_dict,
+                    "history": _mark_dead_approvals(history_dict),
                     "model": db_session.model,
                     "endpoint_url": db_session.endpoint_url,
                     "name": db_session.name,
@@ -242,7 +268,7 @@ def setup_history_routes(session_manager, upload_handler=None) -> APIRouter:
                 db.close()
 
         return {
-            "history": history_dict,
+            "history": _mark_dead_approvals(history_dict),
             "model": session.model,
             "endpoint_url": session.endpoint_url,
             "name": session.name,

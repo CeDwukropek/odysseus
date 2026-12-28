@@ -2456,6 +2456,10 @@ export function renderAskUserCard(payload, options) {
       aq.action.digest ? `Approval fingerprint: ${aq.action.digest}` : '',
     ].filter(Boolean).join('\n');
     action.style.whiteSpace = 'pre-wrap';
+    // A whole note as the argument must not push the buttons off screen; it scrolls instead.
+    action.style.maxHeight = '35vh';
+    action.style.overflowY = 'auto';
+    action.tabIndex = 0;
     card.appendChild(action);
   }
 
@@ -2569,6 +2573,16 @@ export function renderAskUserCard(payload, options) {
   other.appendChild(otherInput);
   other.appendChild(otherSend);
   if (!isToolApproval) card.appendChild(other);
+
+  if (isToolApproval) {
+    const expire = () => {
+      list.remove();
+      question.textContent = 'This approval is no longer valid. Send your request again.';
+    };
+    const msLeft = aq.expires_at ? aq.expires_at * 1000 - Date.now() : Infinity;
+    if (aq.expired || msLeft <= 0) expire();
+    else if (msLeft !== Infinity) setTimeout(expire, msLeft);
+  }
 
   chatBox.appendChild(card);
   if (renderOptions.scroll !== false) {

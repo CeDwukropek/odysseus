@@ -366,6 +366,11 @@ def _is_terminated_error(chunk: str) -> bool:
     return text == "terminated" or text.startswith("engine protocol predict request failed")
 
 
+def _tool_preparing_event(name) -> str:
+    """The model started writing a tool call; long arguments can take minutes to generate."""
+    return f'data: {json.dumps({"type": "tool_preparing", "tool": name or ""})}\n\n'
+
+
 def _stream_delta_event(text: str, *, thinking: bool = False) -> str:
     payload = {"delta": text}
     if thinking:
@@ -3225,6 +3230,7 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
                                     "name": cb.get("name") or "",
                                     "arguments": "",
                                 }
+                                yield _tool_preparing_event(cb.get("name"))
                         elif evt == "content_block_delta":
                             delta = j.get("delta") or {}
                             delta_type = delta.get("type", "")
@@ -3597,10 +3603,13 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
                                             if tc.get("extra_content"):
                                                 _tc_acc[idx]["extra_content"] = tc["extra_content"]
                                             if func.get("name"):
+                                                _newly_named = not _tc_acc[idx]["name"]
                                                 # Map harmony aliases back to real
                                                 # tool names before anything
                                                 # downstream sees them.
                                                 _tc_acc[idx]["name"] = _unalias_harmony_tool_name(func["name"], model)
+                                                if _newly_named:
+                                                    yield _tool_preparing_event(_tc_acc[idx]["name"])
                                             if "arguments" in func:
                                                 # Guard against a null arguments delta: `func` can be
                                                 # {"arguments": None} (JSON null), and a raw `+= None`
@@ -3946,6 +3955,10 @@ async def stream_llm_with_fallback(candidates, messages, **kwargs):
 
                     delta = event_data.get("delta")
                     event_type = event_data.get("type")
+                    if event_type == "tool_preparing":
+                        # Progress only: show it now, without committing this candidate.
+                        yield chunk
+                        continue
                     substantive = (
                         isinstance(delta, str) and bool(delta.strip())
                     ) or (

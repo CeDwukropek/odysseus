@@ -84,3 +84,53 @@ def test_status_text_ticks_and_explains_a_cold_start():
     assert out["waiting"] == "Waiting for the model (a cold start of the PC can take ~5 min) · 0:50"
     assert out["early"] == "Waiting for the model · 0:05"
     assert out["tool"] == "Running bash · 1:15" and out["thinking"] == "Model is thinking · 0:03"
+
+
+def test_writing_a_long_tool_call_is_its_own_phase_and_shown_on_reattach():
+    """90 s of vault_write arguments used to look like an endless "Thinking"."""
+    async def scenario():
+        async def agen():
+            yield _ev({"delta": "Tworzę notatkę:"})
+            yield _ev({"type": "tool_preparing", "tool": "mcp__ab12__vault_write"})
+            await asyncio.sleep(0.2)
+        run = agent_runs.start("prep-session", agen())
+        await asyncio.sleep(0.05)
+        run.started_at -= 60
+        out = [json.loads(ev[6:]) async for ev in agent_runs.subscribe("prep-session", run)]
+        await run.task
+        return out
+
+    status = asyncio.run(asyncio.wait_for(scenario(), 5))[2]
+    assert status == {"type": "run_status", "phase": "preparing", "tool": "mcp__ab12__vault_write", "elapsed": 0}
+
+
+def test_tool_preparing_passes_the_fallback_wrapper_before_the_call_is_complete(monkeypatch):
+    from src import llm_core
+    seen = []
+
+    async def fake_stream(*a, **k):
+        yield llm_core._tool_preparing_event("vault_write")
+        seen.append("advanced")
+        yield _ev({"type": "tool_calls", "calls": [{"id": "1", "name": "vault_write", "arguments": "{}"}]})
+
+    monkeypatch.setattr(llm_core, "stream_llm", fake_stream)
+
+    async def first():
+        stream = llm_core.stream_llm_with_fallback([("u", "m", {})], [{"role": "user", "content": "x"}])
+        event = await anext(stream)
+        assert not seen
+        await stream.aclose()
+        return json.loads(event[6:])
+
+    assert asyncio.run(first()) == {"type": "tool_preparing", "tool": "vault_write"}
+
+
+def test_history_flags_only_approvals_the_server_no_longer_holds(monkeypatch):
+    from routes.history import history_routes as hr
+    monkeypatch.setattr(hr.tool_approval_store, "peek", lambda i: object() if i == "live" else None)
+    asks = [{"kind": "tool_approval", "approval_id": "live"}, {"kind": "tool_approval", "approval_id": "gone"},
+            {"kind": "tool_approval", "approval_id": "done", "resolved": "approve"}, {"question": "?"}]
+    original = {"tool_events": [{"ask_user": a} for a in asks]}
+    out = hr._mark_dead_approvals([{"role": "assistant", "metadata": original}, {"role": "user"}])
+    assert [bool(e["ask_user"].get("expired")) for e in out[0]["metadata"]["tool_events"]] == [False, True, False, False]
+    assert "expired" not in asks[1]  # the live session's metadata is untouched

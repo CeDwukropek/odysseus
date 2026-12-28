@@ -1509,7 +1509,9 @@ import { loadPanel } from './panels.js';
     let finalMeta = null;
     let _canonicalTerminalSaved = false;
     let spinner = null;
-    const _mainRunTicker = _runStatusTicker(() => spinner);
+    const _mainRunTicker = _runStatusTicker((st) => (
+      (st.phase === 'preparing' && document.querySelector('.agent-thinking-dots')?._spinner) || spinner
+    ));
     let timedOut = false;
     let processingProbeTimer = null;
     let processingProbeAbort = null;
@@ -2869,7 +2871,7 @@ import { loadPanel } from './panels.js';
                 if (spinner && spinner.element) spinner.destroy();
                 break;
               }
-              if (json.delta || json.type === 'agent_prep' || json.type === 'model_wait' || json.type === 'tool_approval_resolved' || json.type === 'generated_image' || json.type === 'tool_start' || json.type === 'tool_output' || json.type === 'tool_progress' || json.type === 'agent_step' || json.type === 'loop_breaker_triggered' || json.type === 'intent_nudge_exhausted' || json.type === 'doc_stream_open' || json.type === 'doc_stream_delta' || json.type === 'research_progress') {
+              if (json.delta || json.type === 'agent_prep' || json.type === 'model_wait' || json.type === 'tool_approval_resolved' || json.type === 'generated_image' || json.type === 'tool_preparing' || json.type === 'tool_start' || json.type === 'tool_output' || json.type === 'tool_progress' || json.type === 'agent_step' || json.type === 'loop_breaker_triggered' || json.type === 'intent_nudge_exhausted' || json.type === 'doc_stream_open' || json.type === 'doc_stream_delta' || json.type === 'research_progress') {
                 clearResponseTimeout();
                 clearProcessingProbe();
                 clearFirstTokenWaitTimers();
@@ -2901,6 +2903,16 @@ import { loadPanel } from './panels.js';
                     dots._spinner.updateMessage(label());
                   }, 1000);
                 }
+                continue;
+              }
+              if (json.type === 'tool_preparing') {
+                // The model is writing the tool's arguments: up to minutes of silence for a long note.
+                _closeOpenThinkingMarkup(_isBg);
+                if (_isBg) continue;
+                _cancelThinkingTimer();
+                if (isThinking) _endLiveThinkingSection({ rich: false });
+                if (!spinner || !spinner.element) _replaceThinkingSpinner('Preparing');
+                _mainRunTicker.update({ phase: 'preparing', tool: json.tool, elapsed: 0 });
                 continue;
               }
               if (json.type === 'agent_prep') {
@@ -4771,6 +4783,7 @@ import { loadPanel } from './panels.js';
   function _runStatusText(st, elapsed) {
     const t = _formatElapsed(elapsed);
     if (st.phase === 'tool') return `Running ${st.tool || 'a tool'} · ${t}`;
+    if (st.phase === 'preparing') return `Preparing ${(st.tool || 'a tool').replace(/^mcp__.+?__/, '')} · ${t}`;
     if (st.phase === 'thinking') return `Model is thinking · ${t}`;
     if (st.phase === 'writing') return `Writing the answer · ${t}`;
     return elapsed >= 45
@@ -4778,15 +4791,15 @@ import { loadPanel } from './panels.js';
       : `Waiting for the model · ${t}`;
   }
   function _runStatusTicker(spinnerRef) {
-    let st = null, base = 0, at = 0, id = null;
+    let st = null, sp = null, base = 0, at = 0, id = null;
     const stop = () => { if (id) clearInterval(id); id = null; };
     const paint = () => {
-      const sp = spinnerRef();
-      if (!st || !sp || !sp.element) { stop(); return; }  // spinner gone: the next update restarts us
+      // Spinner gone or replaced (next round): the next update restarts us.
+      if (!st || !sp || !sp.element || spinnerRef(st) !== sp) { stop(); return; }
       sp.updateMessage(_runStatusText(st, base + (Date.now() - at) / 1000));
     };
     return {
-      update(next) { st = next; base = next.elapsed || 0; at = Date.now(); paint(); if (!id && st) id = setInterval(paint, 1000); },
+      update(next) { st = next; sp = spinnerRef(st); base = next.elapsed || 0; at = Date.now(); paint(); if (!id && st) id = setInterval(paint, 1000); },
       stop,
     };
   }
@@ -5080,17 +5093,20 @@ import { loadPanel } from './panels.js';
     const contentDiv = holder.querySelector('.stream-content');
     box.appendChild(holder);
 
-    const spinner = spinnerModule.create('Generating response...', 'right');
-    holder.querySelector('.body').appendChild(spinner.createElement());
-    spinner.start();
-    uiModule.scrollHistory();
+    let spinner = null;
+    const showSpinner = () => {
+      spinner = spinnerModule.create('Generating response...', 'right');
+      holder.querySelector('.body').appendChild(spinner.createElement());
+      spinner.start();
+      uiModule.scrollHistory();
+    };
+    showSpinner();
 
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
     let roundText = '';
     let docFenceOpened = false;
-    let gotDelta = false;
     let leftSession = false;
     let metricsData = null;
     let replayError = null;
@@ -5144,7 +5160,11 @@ import { loadPanel } from './panels.js';
           }
           let json;
           try { json = JSON.parse(payload); } catch (_) { continue; }
-          if (json.type === 'run_status') { _resumeTicker.update(json); continue; }
+          if (json.type === 'run_status') {
+            if (!spinner.element) showSpinner();  // text removed it, but the run went quiet again
+            _resumeTicker.update(json);
+            continue;
+          }
           if (eventIsError) {
             replayError = createTerminalStreamError(json);
           } else if (json.delta) {
@@ -5153,7 +5173,7 @@ import { loadPanel } from './panels.js';
               docFenceOpened = true;
               rich = true;
             }
-            if (!gotDelta) { gotDelta = true; try { spinner.destroy(); } catch (_) {} }
+            if (spinner.element) { try { spinner.destroy(); } catch (_) {} }
             renderDelta();
           } else if (json.type === 'doc_stream_open') {
             rich = true;

@@ -5165,6 +5165,8 @@ async def stream_agent_loop(
                         # authorization decision.  Document UI events are built
                         # from the parsed ToolBlock only after successful dispatch.
                         continue
+                    elif data.get("type") == "tool_preparing":
+                        yield chunk
                     elif data.get("type") == "responses_context":
                         response_items = data.get("items")
                         response_origin = data.get("origin")

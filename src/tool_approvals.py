@@ -171,6 +171,7 @@ class PendingToolApproval:
             # resolved card lets history-derived session grants remain bound to
             # this exact chat and prevents inheritance by a forked session.
             "session_id": self.session_id,
+            "expires_at": self.expires_at,
             "question": "Allow this task to continue?",
             "description": reason or (
                 "Untrusted context influenced this run, so continuing with "

@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 
 
 class _Run:
-    __slots__ = ("buffer", "subscribers", "status", "task", "evict_task", "run_id", "started_at", "phase", "tool",
+    __slots__ = ("buffer", "subscribers", "status", "task", "evict_task", "run_id", "started_at", "phase", "phase_at", "tool",
                  "awaiting")
 
     def __init__(self) -> None:
@@ -39,7 +39,8 @@ class _Run:
         self.run_id: str = uuid.uuid4().hex
         # What the run is doing, for the "something is happening" line in the UI (see run_status()).
         self.started_at: float = time.time()
-        self.phase: str = "waiting"   # waiting (for the model) | thinking | tool | writing
+        self.phase: str = "waiting"   # waiting (for the model) | thinking | preparing (a tool call) | tool | writing
+        self.phase_at: float = self.started_at  # start of the current "preparing" phase
         self.tool: Optional[str] = None
         # Set when the run ended waiting for the user: {"kind": "tool_approval"|"question", ...}
         self.awaiting: Optional[dict] = None
@@ -63,7 +64,9 @@ def _track_phase(run: _Run, ev: str) -> None:
     except ValueError:
         return
     kind = data.get("type")
-    if kind == "tool_start":
+    if kind == "tool_preparing":
+        run.phase, run.tool, run.phase_at = "preparing", data.get("tool"), time.time()
+    elif kind == "tool_start":
         run.phase, run.tool = "tool", data.get("tool") or data.get("name")
     elif kind in ("tool_output", "agent_step"):
         if kind == "tool_output" and isinstance(data.get("ask_user"), dict):
@@ -76,8 +79,9 @@ def _track_phase(run: _Run, ev: str) -> None:
 
 
 def run_status(run: _Run) -> dict:
+    since = run.phase_at if run.phase == "preparing" else run.started_at
     return {"type": "run_status", "phase": run.phase, "tool": run.tool,
-            "elapsed": int(time.time() - run.started_at)}
+            "elapsed": int(time.time() - since)}
 
 
 def awaiting_user(session_id: str) -> Optional[dict]:
@@ -284,6 +288,8 @@ async def subscribe(
             next_seq += 1
         if run.status != "running":
             return
+        if next_seq:  # reattached mid-run: say what it is doing now, not at the next heartbeat
+            yield f"data: {json.dumps(run_status(run))}\n\n"
         heartbeat_idx = 0
         while True:
             try:
