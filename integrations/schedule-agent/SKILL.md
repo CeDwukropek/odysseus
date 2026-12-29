@@ -1,7 +1,7 @@
 ---
 name: personal-schedule
-description: Odczyt planu, odrabianie istniejących zajęć, prywatne podglądy zmian oraz kolokwia i terminy.
-version: 1.4.0
+description: Odczyt planu, odrabianie istniejących zajęć, prywatne podglądy zmian, kolokwia i terminy oraz nieobecności.
+version: 1.5.0
 category: productivity
 tags: [schedule, university]
 status: published
@@ -17,7 +17,9 @@ W trybie auto (domyślnym) użytkownik nie wybiera operacji: rozpoznaj ją z wia
 Pytanie („kiedy”, „co mam”) → odczyt. „Chcę odrobić” → odrabianie. „Przełóż/przenieś”
 → przełożenie. „Odwołaj” → odwołanie; jeśli użytkownik podał powód lub notatkę, przekaż
 ją w polu reason. „Przywróć/cofnij” → przywrócenie. Kolokwium, wejściówka, sprawozdanie
-→ wpisy. Bez wyraźnej prośby o zmianę niczego nie przygotowuj; gdy nie wiesz, dopytaj.
+→ wpisy. „Ile mam nieobecności / ile mogę opuścić” → odczyt nieobecności. „Nie byłem na…”,
+„ustaw limit” → podgląd nieobecności. Bez wyraźnej prośby o zmianę niczego nie przygotowuj;
+gdy nie wiesz, dopytaj.
 
 ## Procedure
 
@@ -85,6 +87,24 @@ ją w polu reason. „Przywróć/cofnij” → przywrócenie. Kolokwium, wejści
      scope=personal tylko dla użytkownika. Zakres materiału wpisuj tylko z wiadomości.
    - Ostrzeżenia z podglądu (brak zajęć, istniejący wpis, brak uprawnień) przekaż
      krótko. Zapis następuje dopiero po „Zatwierdź zaznaczone” w aplikacji.
+6a. Nieobecności (gdy dostępne są narzędzia absences_*):
+   - „Ile mam nieobecności z metrologii?”, „Ile mogę jeszcze opuścić?” →
+     absences_get_summary(query=przedmiot) albo bez query dla wszystkich przedmiotów.
+     Wynik podaje nieobecności z datami, własny limit, limit zaproponowany przez starostę
+     (suggested_limit) i ile zostało. Pole message jest odpowiedzią opartą na danych.
+   - „Nie byłem dziś na labach z metrologii” → najpierw schedule_get_my_schedule dla tego dnia,
+     weź event_id tych zajęć, potem absences_prepare_changes(marks=[{event_id, status:"absent"}]).
+     „Byłem” → status "present", „usuń oznaczenie” → "clear". Nie zgaduj event_id.
+   - Limit: absences_prepare_changes(limits=[{subject, max}]); max=null usuwa limit.
+     „Ustaw limit jak proponuje starosta” → use_suggested=true. Starosta może zaproponować
+     limit grupie: for_group z etykietą grupy (backend sprawdza uprawnienia).
+   - Po oznaczeniu nieobecności zaproponuj odrobienie: schedule_find_makeup_options
+     z missed_event_id (przedmiot, rodzaj i 14 dni po zajęciach backend ustala sam).
+     conflict_status "lecture" oznacza kolizję tylko z wykładem. Wybrany termin użytkownik
+     dopisuje kartą w aplikacji.
+   - Nic nie jest zapisane do czasu „Zatwierdź” na karcie nieobecności w aplikacji.
+6b. Plan z narzędzi zawiera już zmiany starosty dla grupy (przeniesione zajęcia z polem
+   group_change, odwołane znikają). Gdy group_change ma reason, możesz go podać.
 7. Pokaż co proponujesz i poproś o zatwierdzenie podglądu w aplikacji.
    Nie potwierdzaj zapisu za użytkownika i nie twierdź, że podgląd jest zapisem.
 

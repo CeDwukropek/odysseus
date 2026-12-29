@@ -421,3 +421,14 @@ def test_entries_cannot_be_moved_removed_or_proposed_from_odysseus(store, monkey
         assert error.value.code == 'ENTRY_READ_ONLY'
     # Local fields still work.
     assert asyncio.run(sync.edit_from_ui('alice', uid, {'color': '#00ff00'})) == {'ok': True, 'plan_changed': False}
+
+
+def test_a_starostas_change_for_the_group_is_named_in_the_description(store):
+    apply(store, feed(item('moved', date='2026-10-21', start='12:00:00',
+                           group_change={'action': 'modify', 'reason': 'Prowadzący chory', 'revision': 2}),
+                      item('plain')))
+    rows = mirror_rows(store)
+    assert rows['moved'].dtstart == datetime(2026, 10, 21, 12, 0)
+    assert 'Termin zmieniony przez starostę dla grupy. Powód: Prowadzący chory' in rows['moved'].description
+    assert 'starost' not in rows['plain'].description
+    assert rows['moved'].status == 'confirmed'
