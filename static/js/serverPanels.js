@@ -8,7 +8,7 @@
  *  - "Serwer": containers, RAM, disk, load and temperature, errors from container logs, backup ages,
  *    the Tailscale key deadline, the running Odysseus version and cron results, plus 7 days of RAM/CPU
  *    history (sysstat, 10-min averages). A container row unfolds into its log, a preview of its web page
- *    and start/stop/restart buttons.
+ *    and start/stop/restart buttons, plus its Tailscale links: tunnel (own devices) and funnel (public).
  *
  * Both windows poll while open; nothing runs in the background when they are closed.
  */
@@ -408,9 +408,17 @@ export const SERVER_ICON_PATHS = '<rect width="20" height="8" x="2" y="2" rx="2"
 
 const sectionError = (v) => (v && v.error ? errorBox(v.error) : '');
 
+// button, badge while it runs, question before it runs (none = harmless)
 const ACTIONS = {
-  start: ['Włącz', 'Włączanie…'], restart: ['Restartuj', 'Restartowanie…'], stop: ['Zatrzymaj', 'Zatrzymywanie…'],
+  start: ['Włącz', 'Włączanie…'],
+  restart: ['Restartuj', 'Restartowanie…', (name) => `Restartuj kontener ${name}?`],
+  stop: ['Zatrzymaj', 'Zatrzymywanie…', (name) => `Zatrzymaj kontener ${name}?`],
+  tunnel: ['Utwórz tunel', 'Tworzenie tunelu…'],
+  'tunnel-off': ['Usuń tunel', 'Usuwanie tunelu…', (name) => `Usunąć tunel do ${name}? Link przestanie działać na Twoich urządzeniach.`],
+  funnel: ['Udostępnij publicznie', 'Udostępnianie…', (name) => `Udostępnić ${name} w internecie?\n\nKażdy, kto trafi na ten adres, otworzy aplikację bez Tailscale. Chroni ją tylko jej własne logowanie, jeśli je ma.`],
+  'funnel-off': ['Wyłącz publiczny link', 'Wyłączanie linku…', (name) => `Wyłączyć publiczny link do ${name}?`],
 };
+const DANGER = ['stop', 'funnel'];
 const SELF = 'odysseus-odysseus-1';
 let pending = null;  // { name, action } while docker works on it
 
@@ -418,7 +426,9 @@ function containerSummary(c) {
   const st = pending?.name === c.name ? ['run', ACTIONS[pending.action][1]] : containerState(c);
   const since = c.state === 'running' ? `od ${daysAgo(c.started)}` : c.finished && !c.finished.startsWith('0001') ? `${daysAgo(c.finished)}` : '';
   const note = [c.cpu_pct ? `CPU ${c.cpu_pct}` : '', c.mem ? `RAM ${c.mem}` : '', c.restarts ? `restartów: ${c.restarts}` : '', since].filter(Boolean).join(' · ');
-  return `<span class="srv-row-main">${esc(c.name)}</span>${badge(st)}<span class="srv-row-note">${esc(note)}</span>`;
+  const links = (c.links || []).map((l) =>
+    `<a class="srv-link" href="${esc(l.url)}" target="_blank" rel="noopener" title="${esc(l.url)}">${l.public ? 'Otwórz (publiczny)' : 'Otwórz'} ↗</a>`).join('');
+  return `<span class="srv-row-main">${esc(c.name)}</span>${badge(st)}${links}<span class="srv-row-note">${esc(note)}</span>`;
 }
 
 function makeContainerRow(name) {
@@ -428,7 +438,7 @@ function makeContainerRow(name) {
   row.innerHTML = `<summary class="srv-row"></summary>
     <div class="srv-ct-body">
       <div class="srv-actions">${Object.entries(ACTIONS).map(([a, [label]]) =>
-        `<button class="srv-btn${a === 'stop' ? ' srv-danger' : ''}" data-srv-action="${a}:${esc(name)}">${label}</button>`).join('')}</div>
+        `<button class="srv-btn${DANGER.includes(a) ? ' srv-danger' : ''}" data-srv-action="${a}:${esc(name)}">${label}</button>`).join('')}</div>
       <div class="srv-shot" hidden></div>
       <pre class="srv-log" tabindex="0" aria-label="Log kontenera ${esc(name)}">Ładowanie…</pre>
     </div>`;
@@ -470,7 +480,8 @@ function renderContainers(box, cs, busy) {
     row.querySelector('summary').innerHTML = containerSummary(c);
     const show = { start: !running, restart: running, stop: running && c.name !== SELF };
     row.querySelectorAll('[data-srv-action]').forEach((b) => {
-      b.hidden = !show[b.dataset.srvAction.split(':')[0]];
+      const action = b.dataset.srvAction.split(':')[0];
+      b.hidden = !(show[action] || c.link_actions?.includes(action));
       b.disabled = busy;
     });
     if (row.open) loadLog(row);
@@ -647,9 +658,9 @@ const serverPanel = makePanel({
   render: renderServer,
   onAction: (value, act) => {
     const [action, name] = value.split(':');
-    const [label, doing] = ACTIONS[action];
-    const warning = name === SELF ? '\n\nOkno straci połączenie na kilkanaście sekund, a trwające odpowiedzi czatu się przerwą.' : '';
-    if (action !== 'start' && !confirm(`${label} kontener ${name}?${warning}`)) return;
+    const [, doing, question] = ACTIONS[action];
+    const warning = name === SELF && action === 'restart' ? '\n\nOkno straci połączenie na kilkanaście sekund, a trwające odpowiedzi czatu się przerwą.' : '';
+    if (question && !confirm(question(name) + warning)) return;
     act(async () => {
       pending = { name, action };
       const row = document.querySelector(`#server-modal .srv-ct[data-name="${name}"]`);

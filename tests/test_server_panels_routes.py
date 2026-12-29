@@ -144,12 +144,13 @@ def test_server_history_is_relayed(monkeypatch):
 def test_container_actions_and_views_are_relayed(monkeypatch):
     client, calls = make_client(monkeypatch, lambda r: httpx.Response(200, json={"ok": True}))
     base = "/api/server-panels/server/containers/"
-    for action in ("start", "stop", "restart"):
+    actions = ("start", "stop", "restart", "tunnel", "tunnel-off", "funnel", "funnel-off")
+    for action in actions:
         assert client.post(f"{base}n8n-sandbox/{action}").status_code == 200
     for view in ("logs", "shot"):
         assert client.get(f"{base}n8n-sandbox/{view}").status_code == 200
     assert calls == [(m, "172.23.0.1", f"/api/containers/n8n-sandbox/{a}") for m, a in
-                     (("POST", "start"), ("POST", "stop"), ("POST", "restart"), ("GET", "logs"), ("GET", "shot"))]
+                     (*(("POST", a) for a in actions), ("GET", "logs"), ("GET", "shot"))]
     calls.clear()
     assert client.post(f"{base}n8n-sandbox/rm").status_code == 404
     assert client.post(f"{base}-f/stop").status_code == 404
@@ -163,7 +164,7 @@ def test_container_refusal_from_the_monitor_reaches_the_window(monkeypatch):
     assert r.status_code == 409 and r.json()["detail"] == "nie da się"
 
 
-@pytest.mark.parametrize("method,action", [("post", "stop"), ("post", "restart"), ("get", "logs"), ("get", "shot")])
+@pytest.mark.parametrize("method,action", [("post", "stop"), ("post", "restart"), ("post", "tunnel"), ("post", "funnel"), ("get", "logs"), ("get", "shot")])
 def test_the_agent_cannot_touch_containers(monkeypatch, method, action):
     client, calls = make_client(monkeypatch, upstream)  # require_admin passes, as it does for the internal token
     r = getattr(client, method)(f"/api/server-panels/server/containers/a/{action}",

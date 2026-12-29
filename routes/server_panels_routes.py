@@ -2,7 +2,7 @@
 the whole-server monitor and the vault move plans the agent proposed (they run only when approved here).
 
 Odysseus only relays: the backup and monitor services run on the host (~/server-ops/ops/frrr-backup-api.py,
-server-monitor-api.py; it can start, stop and restart containers, but only for a person: see require_person),
+server-monitor-api.py; it can start, stop and restart containers and publish them through Tailscale, but only for a person: see require_person),
 pc-power is a container on the odysseus_default network. Every call is admin-only, because the buttons
 power a real computer on and off. Each upstream failing is reported in its own section, so a stuck
 GPU readout never blanks the power state.
@@ -162,7 +162,7 @@ def setup_server_panels_routes(transport=None):
     @router.post("/server/containers/{name}/{action}")
     async def container_action(name: str, action: str, request: Request):
         require_person(request)
-        if action not in ("start", "stop", "restart"):
+        if action not in ("start", "stop", "restart", "tunnel", "tunnel-off", "funnel", "funnel-off"):
             raise HTTPException(status_code=404, detail="Nieznana akcja.")
         # the monitor gives the container 30 s to finish and then re-reads the list
         return _raise_on_error(await call("monitor", "POST", _container_path(name, action), timeout=100))
