@@ -12,7 +12,21 @@ SCHEDULE_GATEWAY_URL=https://your-schedule-backend
 SCHEDULE_MODEL_ENDPOINT_IDS=registered-local-id,registered-openai-id,registered-google-id
 SCHEDULE_DEFAULT_MODEL=your-local-tool-capable-model
 ALLOWED_ORIGINS=https://your-schedule-site
+# Optional: subject notes (read-only Markdown), one folder per Odysseus account.
+SCHEDULE_NOTES_ROOTS=your-odysseus-username=/app/obsidian/obsidian/Uczelnia
 ```
+
+### Subject notes
+
+With `SCHEDULE_NOTES_ROOTS` set for the account, capabilities report
+`"notes": true` and the agent gets two local tools, `notes.search` and
+`notes.read`. They run in Odysseus, read only `.md` files inside that root
+(no hidden folders, `.obsidian`, symlinks out of the root or sync conflicts)
+and never reach the schedule gateway. The app sends `use_notes`, the user's
+subject-to-folder links (`notes: [{subject, folder}]`, folders relative to the
+root) and `notes_cloud`. Without a link the tool looks for a folder named like
+the subject or its initials (e.g. `MUD`), else searches the whole root. A cloud
+model gets the tools only when `notes_cloud` is true. There is no write tool.
 
 Only enabled endpoints on the explicit allowlist and visible to the native
 owner are offered: private model servers, official OpenAI API and Google Gemini
