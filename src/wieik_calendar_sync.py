@@ -98,6 +98,14 @@ async def _call(method, path, *, token=None, body=None, etag=None):
     return response, data
 
 
+def _group_change_line(change):
+    """A starosta's change of the class for the whole group (the feed already carries the changed term)."""
+    if not isinstance(change, dict) or change.get("action") != "modify":
+        return ""
+    reason = str(change.get("reason") or "").strip()
+    return "Termin zmieniony przez starostę dla grupy." + (f" Powód: {reason}" if reason else "")
+
+
 def _occurrence_fields(item):
     day = datetime.strptime(item["date"], "%Y-%m-%d")
     if item["status"] == "day_off":
@@ -113,6 +121,7 @@ def _occurrence_fields(item):
         f"Prowadzący: {item['instructor']}" if item.get("instructor") else "",
         "Dopisane do planu (odrabianie)." if item.get("added") else "",
         "Termin zmieniony prywatnie w wieikschedule." if item.get("modified") else "",
+        _group_change_line(item.get("group_change")),
         "Zajęcia odwołane prywatnie w wieikschedule." if item["status"] == "cancelled" else "",
         "Plan zajęć z wieikschedule — zmiany wprowadzaj w wieikschedule.",
     ) if line]
