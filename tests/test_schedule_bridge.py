@@ -452,3 +452,12 @@ def test_auto_mode_keeps_the_models_question_about_a_change_and_passes_group_pre
                             "arguments": '{"changes":[{"event_id":"e","action":"cancel","reason":"prowadzący chory"}]}'}], []],
                          request, ["schedule.get_my_schedule", "schedule.prepare_group_changes"])
     assert prepared["proposals"][0]["type"] == "group_changes"
+
+
+def test_absence_requests_count_as_changes_and_absence_questions_as_reads():
+    from src.schedule_bridge import wants_change
+    for message in ("Nie byłem dziś na labach z metrologii", "Zapisz, że byłam na fizyce",
+                    "Ustaw limit nieobecności jak proponuje starosta", "Oznacz wczorajsze ćwiczenia"):
+        assert wants_change(message), message
+    for message in ("Ile mam nieobecności z metrologii?", "Ile mogę jeszcze opuścić?", "Co mam jutro?"):
+        assert not wants_change(message), message
