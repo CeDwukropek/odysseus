@@ -12,6 +12,13 @@ from src.endpoint_resolver import _endpoint_enabled_models, build_chat_url, buil
 from src.schedule_models import chat_models, model_destination
 from src.schedule_bridge import (PROTOCOL, INTENTS, ScheduleGateway, _locks,
                                  run_schedule_agent, session_identity)
+from src.schedule_notes import SubjectNotes, notes_root
+
+
+class NoteLink(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    subject: str = Field(min_length=1, max_length=256)
+    folder: str = Field(min_length=1, max_length=512)
 
 
 class ScheduleChat(BaseModel):
@@ -24,6 +31,11 @@ class ScheduleChat(BaseModel):
     endpoint_id: str = Field(default="", max_length=128)
     model: str = Field(default="", max_length=128)
     use_memory: bool = False
+    # Subject notes (read-only, inside the folder the Odysseus owner allowed). Cloud models get them only
+    # when the user turned that on in the app.
+    use_notes: bool = False
+    notes_cloud: bool = False
+    notes: list[NoteLink] = Field(default_factory=list, max_length=60)
     history: list = Field(default_factory=list, max_length=16)
 
 
@@ -93,6 +105,7 @@ def setup_schedule_routes(session_manager, chat_processor):
         if auth and not auth.get_privileges(owner).get("can_use_agent", False):
             raise HTTPException(403, "Konto Odysseusa nie ma uprawnień do agenta.")
         return {"protocol": PROTOCOL, "confirmation": "browser-only", "intents": sorted(INTENTS),
+                "notes": notes_root(owner) is not None,
                 "endpoints": [{"id": row.id, "name": row.name, **model_destination(row.base_url), "models": models}
                     for row in configured_endpoints(owner) if (models := request_models(request, row))]}
 
@@ -134,6 +147,10 @@ def setup_schedule_routes(session_manager, chat_processor):
         if not destination or normalize_base(base) != normalize_base(endpoint.base_url):
             raise HTTPException(403, "Adres dostawcy nie odpowiada wybranemu połączeniu.")
         runtime = {"url": build_chat_url(base), "headers": build_headers(key, base), "model": model}
+        notes = None
+        if body.use_notes and (root := notes_root(owner)) is not None and (
+                destination["execution"] == "local" or body.notes_cloud):
+            notes = SubjectNotes(root, [link.model_dump() for link in body.notes])
         sid = session_identity(owner, identity["principal"], body.session_id)
         if sid not in _locks and len(_locks) >= 2048:
             raise HTTPException(429, "Zbyt wiele otwartych rozmów planu.")
@@ -170,7 +187,7 @@ def setup_schedule_routes(session_manager, chat_processor):
                     use_web=False, use_skills=False, agent_mode=False)
             try:
                 async with asyncio.timeout(180):
-                    result = await run_schedule_agent(body, identity, gateway, runtime, history, sid, preface)
+                    result = await run_schedule_agent(body, identity, gateway, runtime, history, sid, preface, notes=notes)
                     if result.get("plan") is not None:
                         result.update(ui={"type": "schedule_plan"}, data={"plan": result["plan"]})
                     if body.intent in {"makeup", "auto"} and result.get("slots"):

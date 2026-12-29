@@ -207,8 +207,10 @@ def test_native_route_rejects_origin_and_unconfigured_cloud_models(monkeypatch):
 
 @pytest.mark.parametrize("base,provider", [("http://127.0.0.1:1234", "local"),
     ("https://api.openai.com/v1", "openai"), ("https://generativelanguage.googleapis.com/v1beta/openai", "google")])
-def test_native_route_keeps_only_text_history_and_binds_native_account(monkeypatch, base, provider):
+def test_native_route_keeps_only_text_history_and_binds_native_account(monkeypatch, base, provider, tmp_path):
     import routes.schedule_routes as routes
+    monkeypatch.setenv("SCHEDULE_NOTES_ROOTS", f"owner={tmp_path}")
+    given = []
     import routes.chat_helpers as chat_helpers
     monkeypatch.setenv("SCHEDULE_GATEWAY_URL", "http://fixed-gateway")
     row = SimpleNamespace(id="local", base_url=base)
@@ -218,7 +220,8 @@ def test_native_route_keeps_only_text_history_and_binds_native_account(monkeypat
     monkeypatch.setattr(chat_helpers, "_enforce_chat_privileges", lambda *args: None)
     async def identity(self, session, intent):
         return {"principal": "firebase-a"}
-    async def agent(body, identity, gateway, runtime, history, sid, preface):
+    async def agent(body, identity, gateway, runtime, history, sid, preface, notes=None):
+        given.append(notes)
         assert runtime["headers"] == {"Authorization": "Bearer synthetic-provider"}
         assert runtime["url"].startswith(base)
         return {"output": "Test response", "proposals": [], "candidates": []}
@@ -246,6 +249,15 @@ def test_native_route_keeps_only_text_history_and_binds_native_account(monkeypat
     assert [message.content for message in persisted] == ["Test request", "Test response"]
     assert "synthetic-provider" not in repr(persisted)
     assert "wks1" not in repr(persisted)
+    # Notes reach a cloud model only when the user allowed it; a local model gets them when asked for.
+    client = TestClient(app)
+    for extra, expected in [({}, False), ({"use_notes": True}, provider == "local"),
+                            ({"use_notes": True, "notes_cloud": True}, True)]:
+        given.clear()
+        assert client.post("/api/schedule/chat", headers={"X-Schedule-Context": "wks1.synthetic"}, json={
+            "message": "Notatki", "faculty": "TEST", "session_id": "n", "endpoint_id": "local", "model": "local-model",
+            "notes": [{"subject": "MUD", "folder": "."}], **extra}).status_code == 200
+        assert (given[0] is not None) is expected
 
 
 def semantic_case(completion, request, intent="query"):
@@ -356,7 +368,7 @@ def test_route_restores_verified_filters_and_returns_plan_ui_without_storing_too
     plan = {**previous, "kind": "exercise", "exclude_kinds": [], "events": [{"id": "exercise"}], "total": 1, "next_offset": None}
     async def identity(self, session, intent):
         return {"principal": "synthetic", "selection": selection}
-    async def agent(body, identity, *args):
+    async def agent(body, identity, *args, notes=None):
         assert identity["previous_plan"] == previous
         return {"output": "Exercises", "plan": plan, "proposals": [], "candidates": []}
     monkeypatch.setenv("SCHEDULE_GATEWAY_URL", "http://fixed-gateway")
