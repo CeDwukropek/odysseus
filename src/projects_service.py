@@ -568,7 +568,7 @@ Jesteś asystentem planującym projekt „{project}”. Przeczytaj raport z rese
 konkretnych, wykonalnych kolejnych kroków (tasków), które wynikają z tego raportu.
 Nie powtarzaj tasków, które już są: {existing}.
 Sekcje checklisty projektu: {sections}. Użyj istniejącej sekcji, jeśli pasuje, albo podaj nową krótką nazwę.
-Priorytet jednym słowem jak w pluginie Tasks: lowest, low, normal, medium, high, highest. Tytuł do 80 znaków, po polsku, zaczyna się od czasownika.
+{subprojects}Priorytet jednym słowem jak w pluginie Tasks: lowest, low, normal, medium, high, highest. Tytuł do 80 znaków, po polsku, zaczyna się od czasownika.
 Odpowiedz WYŁĄCZNIE tablicą JSON obiektów z polami title, section, priority, description. Przykład formatu
 (dla zupełnie innego projektu, nie kopiuj treści):
 [{{"title": "Zmierzyć pobór prądu modułu GSM", "section": "Elektronika", "priority": "high", "description": "Bez tego nie dobierzemy akumulatora."}}]
@@ -606,6 +606,8 @@ def _parse_tasks(text: str) -> list[dict]:
         found[title.lower()] = {"title": title, "section": str(x.get("section") or "")[:60].strip(),
                                 "priority": projects.parse_priority(x.get("priority")) or projects.DEFAULT_PRIORITY,
                                 "description": str(x.get("description") or "")[:400]}
+        if x.get("subproject"):
+            found[title.lower()]["subproject"] = str(x["subproject"])
     return list(found.values())[-8:]
 
 
@@ -640,7 +642,9 @@ async def run_research(job: dict) -> dict:
             raw = await llm_call_async(url=url, model=model, headers=headers, temperature=0.2, max_tokens=8000,
                                        timeout=400, messages=[{"role": "user", "content": TASKS_PROMPT.format(
                                            project=p.name, existing="; ".join(t.title for t in p.tasks) or "brak",
-                                           sections=", ".join(sections), report=report[:12000])}])
+                                           sections=", ".join(sections), report=report[:12000],
+                                           subprojects=f"Podprojekty: {', '.join(p.subprojects)}. Dodaj pole subproject z jednym "
+                                           "z nich, jeśli task go dotyczy.\n" if p.subprojects else "")}])
             proposals = _parse_tasks(strip_thinking(raw))
     finally:
         await release_email_model(owner)
@@ -671,7 +675,8 @@ async def run_research(job: dict) -> dict:
         for x in proposals:
             try:
                 projects.op_create_task(batch, all_projects, p.name, x["title"], section=x["section"],
-                                        priority=x["priority"], description=x["description"])
+                                        priority=x["priority"], description=x["description"],
+                                        subproject=x.get("subproject") if x.get("subproject") in p.subprojects else "")
                 made.append(x["title"])
             except projects.ProjectError:
                 continue  # duplicate or bad name: skip that one

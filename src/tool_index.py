@@ -346,7 +346,7 @@ class ToolIndex:
     _VAULT_RE = re.compile(r"\b(notat\w*|obsidian\w*|vault\w*|vaulcie|kart\w*\s+przedmiot\w*)\b")
     _PREVIEW_RE = re.compile(r"\b(preview\w*|podgl[aą]d\w*|tailnet\w*)\b")
     # Projects and tasks kept in Obsidian (projects MCP server).
-    _PROJECTS_RE = re.compile(r"\b(projekt\w*|task\w*|zada[nń]\w*|deadline\w*|termin\w*|research\w*|"
+    _PROJECTS_RE = re.compile(r"\b((?:pod)?projekt\w*|to-?do|task\w*|zada[nń]\w*|deadline\w*|termin\w*|research\w*|"
                               r"do\s+zrobienia|kolejn\w+\s+krok\w*)\b")
 
     @classmethod

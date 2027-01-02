@@ -29,7 +29,7 @@ PROJECTS = {"mcp__aa11bb22__tasks_create", "mcp__aa11bb22__projects_list", "mcp_
 
 def test_project_and_task_words_pull_in_the_projects_tools():
     for q in ("dodaj task do projektu SWARM", "co mam do zrobienia w tym tygodniu", "zrób research do projektu dron",
-              "zakończ projekt Highlander", "przesuń termin zadania na piątek"):
+              "zakończ projekt Highlander", "przesuń termin zadania na piątek", "dopisz do to-do list", "dodaj do podprojektu"):
         tools = make(PROJECTS).get_tools_for_query(q)
         assert {"mcp__aa11bb22__tasks_create", "mcp__aa11bb22__projects_list"} <= tools, q
     assert not any("projects" in t for t in make(PROJECTS).get_tools_for_query("jaki autobus do Krakowa"))

@@ -28,13 +28,16 @@ STATUS_ENUM = list(projects.STATUSES)
 ABOUT = ("Projekty i taski użytkownika z Obsidiana (Projekty/projekty_2025-2026). Statusy projektów: "
          "w_trakcie, do_rozwijania, cisza, zakonczony. Priorytet jak w pluginie Tasks: lowest, low, normal, medium, high, highest. Stany tasku: todo, in_progress, "
          "done, important, question (do ustalenia), cancelled. Daty RRRR-MM-DD (opcjonalnie HH:MM). "
-         "Projekt i task wskazujesz nazwą albo id z projects_list / projects_get.")
+         "Projekt i task wskazujesz nazwą albo id z projects_list / projects_get. Niektóre projekty (np. FRRR) "
+         "mają podprojekty: podfoldery wypisane w polu subprojects, każdy z własnymi taskami i notatkami.")
 
 
 def _s(desc: str, **extra) -> dict:
     return {"type": "string", "description": desc, **extra}
 
 
+_SUB = _s("Podprojekt z pola subprojects, do którego task pasuje tematycznie; '' = dotyczy całego projektu. "
+          "Wymagane, gdy projekt ma podprojekty. Nie zgaduj: przy wątpliwościach zapytaj użytkownika")
 _TAGS = {"type": "array", "items": {"type": "string"}, "description": "Tagi bez #"}
 _PRIO = {"type": "string", "enum": list(projects.PRIORITIES),
          "description": "Jak w pluginie Tasks: lowest, low, normal (brak), medium, high, highest"}
@@ -48,10 +51,10 @@ async def list_tools() -> list[Tool]:
              inputSchema={"type": "object", "additionalProperties": False, "properties": {
                  "status": _s("Opcjonalny status", enum=STATUS_ENUM), "tag": _s("Opcjonalny tag")}}),
         Tool(name="projects_get", annotations=_READ,
-             description="Projekty: szczegóły projektu — cel, checklista (drzewo z sekcjami), taski z priorytetem i terminem, "
-                         "niespójności. Użyj przed zmianami, żeby znać nazwy sekcji i tasków. " + ABOUT,
+             description="Projekty: szczegóły projektu — cel, podprojekty, checklista (drzewo z sekcjami), taski z priorytetem "
+                         "i terminem, notatki, niespójności. Użyj przed zmianami, żeby znać podprojekty, sekcje i taski. " + ABOUT,
              inputSchema={"type": "object", "additionalProperties": False, "required": ["project"],
-                          "properties": {"project": _s("Nazwa albo id projektu")}}),
+                          "properties": {"project": _s("Nazwa albo id projektu, może być nazwa podprojektu")}}),
         Tool(name="projects_tasks_due", annotations=_READ,
              description="Projekty: taski zaległe i z terminem w najbliższych dniach (projekty niezakończone). "
                          "Na pytania typu „co mam do zrobienia w tym tygodniu”.",
@@ -87,7 +90,7 @@ async def list_tools() -> list[Tool]:
                          "w wybranej sekcji (nowa sekcja, jeśli nie istnieje) albo pod zadaniem nadrzędnym. "
                          "Tagi domyślnie z projektu. " + ABOUT,
              inputSchema={"type": "object", "additionalProperties": False, "required": ["project", "title"], "properties": {
-                 "project": _s("Nazwa albo id projektu"), "title": _s("Krótka nazwa tasku"),
+                 "project": _s("Nazwa albo id projektu"), "subproject": _SUB, "title": _s("Krótka nazwa tasku"),
                  "section": _s("Sekcja checklisty, np. 'Bicopter'"), "parent": _s("Zadanie nadrzędne z checklisty"),
                  "priority": _PRIO, "due": _s("Termin"), "tags": _TAGS,
                  "description": _s("Opis, może mieć kilka linii"),
@@ -95,7 +98,7 @@ async def list_tools() -> list[Tool]:
                  "state": _s("Stan początkowy, domyślnie todo", enum=STATE_ENUM)}}),
         Tool(name="tasks_update", annotations=_WRITE,
              description="Projekty: edytuj dowolne parametry tasku — nazwa (zmienia też plik i linki), priorytet, termin, "
-                         "tagi, stan, sekcja albo zadanie nadrzędne w checkliście, opis, kryteria, przeniesienie do innego projektu. " + ABOUT,
+                         "tagi, stan, sekcja albo zadanie nadrzędne w checkliście, opis, kryteria, przeniesienie do podprojektu albo innego projektu. " + ABOUT,
              inputSchema={"type": "object", "additionalProperties": False, "required": ["task"], "properties": {
                  "task": _s("Nazwa albo id tasku"), "project": _s("Projekt, jeśli nazwa tasku nie jest jednoznaczna"),
                  "title": _s("Nowa nazwa"), "priority": _PRIO, "due": _s("Nowy termin, '' usuwa"),
@@ -103,7 +106,8 @@ async def list_tools() -> list[Tool]:
                  "state": _s("Nowy stan", enum=STATE_ENUM), "section": _s("Przenieś do sekcji"),
                  "parent": _s("Przenieś pod zadanie nadrzędne"), "description": _s("Nowy opis (zastępuje)"),
                  "criteria": {"type": "array", "items": {"type": "string"}, "description": "Nowe kryteria (zastępują)"},
-                 "move_to_project": _s("Przenieś task do innego projektu")}}),
+                 "subproject": _s("Przenieś do podprojektu (z pola subprojects), '' = do głównego folderu projektu"),
+                 "move_to_project": _s("Przenieś task do innego projektu; subproject wskazuje wtedy jego podprojekt")}}),
         Tool(name="tasks_complete", annotations=_WRITE,
              description="Projekty: oznacz task jako zrobiony (plik tasku i checklista projektu naraz).",
              inputSchema={"type": "object", "additionalProperties": False, "required": ["task"], "properties": {

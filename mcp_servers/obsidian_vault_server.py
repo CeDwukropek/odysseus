@@ -22,7 +22,8 @@ server = Server("obsidian-vault")
 
 LAYOUT = (
     "Vault layout: Inbox/ (new, unsorted files), Uczelnia/Sem3/ (current semester, one folder per course), "
-    "Uczelnia/Archiwum/ (past semesters), Projekty/projekty_2025-2026/ (projects, tasks, deadlines), "
+    "Uczelnia/Archiwum/ (past semesters), Projekty/projekty_2025-2026/ (projects, tasks, deadlines; "
+    "a project folder may hold subproject folders, e.g. Projects/FRRR/Website: a note about one subproject goes there), "
     "Nauka/ (self-study, e.g. Cybersecurity), Dokumenty/ (documents), Notes/. Paths are relative to the vault root."
 )
 _READ = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}

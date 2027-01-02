@@ -251,3 +251,56 @@ def test_priority_words_follow_the_tasks_plugin(root):
         P.run("create_task", {"project": "Dron", "title": "y", "priority": "pilne"}, root=root)
     t = next(t for p in P.load_all(root) for t in p.tasks if t.title == "x")
     assert t.priority == "medium"
+
+
+@pytest.fixture
+def firma(root):
+    d = f"{BASE}/Firma"
+    write(root, f"{d}/Firma.md", "---\nid: f1f1f1f1\nstatus: w_trakcie\n---\n# Firma\n\n## Cel\n\n- \n\n## Zakres obowiązków\n\n"
+                                 "- [ ] [[Firma - wspólne|wspólne]]\n\n### 1. Automatyzacja\n\n- [ ] [[Firma - szablon|szablon]]\n")
+    task = "---\npriority: normal\ndone: false\nproject: \"[[Firma]]\"\n---\n# x\n\nProjekt: [[Firma]]\n"
+    write(root, f"{d}/Firma - wspólne.md", task)
+    write(root, f"{d}/Umowy/Firma - szablon.md", task)
+    write(root, f"{d}/Strona/Strona.md", "# Strona\n")
+    write(root, f"{d}/Pojęcia/luźna.md", "# notatka\n")
+    return root
+
+
+def test_subprojects_are_visible_and_their_names_resolve(firma):
+    p = next(x for x in P.list_projects(root=firma) if x["name"] == "Firma")
+    assert p["subprojects"] == ["Strona", "Umowy"]                         # a plain notes folder is not one
+    details = P.project_details("umowy", root=firma)
+    assert details["name"] == "Firma" and details["asked_subproject"] == "Umowy"
+    tasks = {t["title"]: t for t in details["tasks"]}
+    assert tasks["szablon"]["subproject"] == "Umowy" and "subproject" not in tasks["wspólne"]
+    assert "section" not in tasks["wspólne"]                               # directly under the scope heading, not "Cel"
+    with pytest.raises(P.ProjectError, match="podprojekt"):                # must not close the whole project
+        P.run("complete_project", {"project": "Umowy"}, root=firma)
+
+
+def test_new_task_goes_to_the_subproject_and_forgetting_it_is_refused(firma):
+    with pytest.raises(P.ProjectError, match="Strona, Umowy"):
+        P.run("create_task", {"project": "Firma", "title": "a"}, root=firma)
+    assert P.run("create_task", {"project": "Umowy", "title": "b"}, root=firma)["path"].endswith("Firma/Umowy/Firma - b.md")
+    assert P.run("create_task", {"project": "Firma", "title": "c", "subproject": "strona"},
+                 root=firma)["path"].endswith("Firma/Strona/Firma - c.md")
+    assert P.run("create_task", {"project": "Firma", "title": "d", "subproject": ""},
+                 root=firma)["path"].endswith("Firma/Firma - d.md")
+    with pytest.raises(P.ProjectError):
+        P.run("create_task", {"project": "Firma", "title": "e", "subproject": "../Nowy"}, root=firma)
+    note = read(firma, f"{BASE}/Firma/Firma.md")
+    assert "[[Firma - szablon|szablon]]\n- [ ] [[Firma - b|b]]" in note    # section its tasks already use
+    assert "### 2. Strona\n\n- [ ] [[Firma - c|c]]" in note
+
+
+def test_task_moves_between_subprojects_and_projects(firma):
+    P.run("update_task", {"task": "wspólne", "subproject": "Umowy", "title": "ogólne"}, root=firma)
+    assert "# ogólne" in read(firma, f"{BASE}/Firma/Umowy/Firma - ogólne.md")
+    assert not os.path.exists(os.path.join(firma, f"{BASE}/Firma/Firma - wspólne.md"))
+    assert "[[Firma - szablon|szablon]]\n- [ ] [[Firma - ogólne|ogólne]]" in read(firma, f"{BASE}/Firma/Firma.md")
+    P.run("update_task", {"task": "ogólne", "subproject": ""}, root=firma)
+    assert os.path.exists(os.path.join(firma, f"{BASE}/Firma/Firma - ogólne.md"))
+    with pytest.raises(P.ProjectError, match="podprojekty"):
+        P.run("update_task", {"task": "model", "move_to_project": "Firma"}, root=firma)
+    P.run("update_task", {"task": "model", "move_to_project": "Strona"}, root=firma)
+    assert "Sekcja: Strona" in read(firma, f"{BASE}/Firma/Strona/Firma - model.md")

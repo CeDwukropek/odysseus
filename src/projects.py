@@ -3,6 +3,8 @@
 The vault stays the only source of truth; nothing is stored in a database. Layout:
   Projects/<Projekt>/<Projekt>.md          project note: frontmatter + checklist "Zakres obowiązków"
   Projects/<Projekt>/<Projekt> - <task>.md  one note per task (frontmatter: priority, due, done, project, ...)
+  Projects/<Projekt>/<Podprojekt>/...       subproject: a subfolder with its own tasks and notes; the checklist
+                                            stays in the project note
 The older layout with status folders (Projects/0_W TRAKCIE/<Projekt>/) is still read, so tools work before
 and after the one-off cleanup that flattens it.
 
@@ -277,6 +279,7 @@ class Task:
     section: str
     parent: str
     item: Item | None = None
+    subproject: str = ""
 
     @property
     def state(self) -> str:
@@ -289,6 +292,8 @@ class Task:
     def summary(self, full: bool = False) -> dict:
         out = {"id": self.id, "title": self.title, "project": self.project, "state": self.state,
                "priority": self.priority, "due": self.due, "tags": self.tags, "path": self.path}
+        if self.subproject:
+            out["subproject"] = self.subproject
         if self.section:
             out["section"] = self.section
         if self.parent:
@@ -316,6 +321,7 @@ class Project:
     items: list[Item]
     tasks: list[Task]
     notes: list[str]
+    subprojects: list[str] = field(default_factory=list)
 
     def progress(self) -> tuple[int, int]:
         states = [t.state for t in self.tasks] or [i.state for i in self.items]
@@ -325,9 +331,12 @@ class Project:
     def summary(self) -> dict:
         done, total = self.progress()
         due = sorted(t.due for t in self.tasks if t.due and t.state != "done")
-        return {"id": self.id, "name": self.name, "status": self.status, "status_label": STATUSES.get(self.status),
-                "priority": self.priority, "tags": self.tags, "start": self.start, "end": self.end,
-                "progress": f"{done}/{total}", "next_due": due[0] if due else None, "note": self.note}
+        out = {"id": self.id, "name": self.name, "status": self.status, "status_label": STATUSES.get(self.status),
+               "priority": self.priority, "tags": self.tags, "start": self.start, "end": self.end,
+               "progress": f"{done}/{total}", "next_due": due[0] if due else None, "note": self.note}
+        if self.subprojects:
+            out["subprojects"] = self.subprojects
+        return out
 
 
 def _read_text(abs_path: str) -> str:
@@ -348,8 +357,7 @@ def parse_checklist(body: str) -> list[Item]:
         h = _HEADING.match(raw)
         if h:
             title = h.group(2).strip()
-            if _norm(title) != _norm(SCOPE_HEADING):
-                section = title
+            section = title if _norm(title) != _norm(SCOPE_HEADING) else ""
             stack = []
             continue
         m = _CHECK.match(raw)
@@ -420,7 +428,7 @@ def load_project(rel_dir: str, legacy_status: str | None = None, root: str | Non
     status = raw_status if raw_status in STATUSES else (legacy_status or "do_rozwijania")
     items = parse_checklist(body)
     # Tasks: "<Projekt> - x.md" next to the note, or any note below that links back with project: [[Projekt]].
-    tasks, notes = [], []
+    tasks, notes, subprojects = [], [], set()
     prefix = name + " - "
     for dirpath, _, files in vault._walk(abs_dir):
         for fname in files:
@@ -434,6 +442,11 @@ def load_project(rel_dir: str, legacy_status: str | None = None, root: str | Non
                 continue
             tmeta = parse_frontmatter(fm)
             linked = _norm(_link_target(tmeta.get("project"))) == _norm(name)
+            inner = os.path.relpath(dirpath, abs_dir).split(os.sep)
+            subproject = "" if inner[0] == "." else inner[0]
+            # Plain note folders (e.g. "Pojęcia") are not subprojects: one holds the project's own files or <folder>.md.
+            if subproject and (linked or fname.startswith(prefix) or (len(inner) == 1 and fname == subproject + ".md")):
+                subprojects.add(subproject)
             if not (linked or (dirpath == abs_dir and fname.startswith(prefix))):
                 notes.append(rel)
                 continue
@@ -447,7 +460,8 @@ def load_project(rel_dir: str, legacy_status: str | None = None, root: str | Non
                     parent = line.split(":", 1)[1].strip()
             tid = str(tmeta.get("id") or "") or stable_id("task", f"{name}/{stem}")
             tasks.append(Task(tid, rel, title, name, tmeta, tmeta.get("done") is True, parse_priority(tmeta.get("priority")),
-                              parse_date(tmeta.get("due")), _tags(tmeta.get("tags")), section, parent))
+                              parse_date(tmeta.get("due")), _tags(tmeta.get("tags")), section, parent,
+                              subproject=subproject))
     by_stem = {_norm(t.path.rsplit("/", 1)[-1][:-3]): t for t in tasks}
     by_title = {}
     for t in tasks:
@@ -463,7 +477,7 @@ def load_project(rel_dir: str, legacy_status: str | None = None, root: str | Non
     return Project(pid, name, rel_dir, note_rel, meta, status, raw_status not in STATUSES,
                    parse_priority(meta.get("priority")), _tags(meta.get("tags")),
                    parse_date(meta.get("start date")), parse_date(meta.get("end date")), meta.get("done") is True,
-                   _body_section(body, "Cel"), items, tasks, notes)
+                   _body_section(body, "Cel"), items, tasks, notes, sorted(subprojects))
 
 
 def load_all(root: str | None = None) -> list[Project]:
@@ -478,12 +492,51 @@ def find_project(ref: str, projects: list[Project]) -> Project:
     hits = [p for p in projects if ref_n and ref_n in _norm(p.name)]
     if len(hits) == 1:
         return hits[0]
-    names = ", ".join(p.name for p in (hits or projects))
+    owners = [p for p in projects if ref_n in {_norm(s) for s in p.subprojects}]
+    if owners:
+        raise ProjectError(f"„{ref}” to podprojekt w: {', '.join(p.name for p in owners)}. Ta operacja działa na całym "
+                           "projekcie; taski podprojektu zmieniaj przez tasks_create / tasks_update.")
+    names = ", ".join(p.name + (f" (podprojekty: {', '.join(p.subprojects)})" if p.subprojects else "")
+                      for p in (hits or projects))
     raise ProjectError(f"Nie znam projektu „{ref}”. {'Pasuje kilka' if hits else 'Dostępne'}: {names}")
 
 
+def find_place(ref: str, projects: list[Project]) -> tuple[Project, str | None]:
+    """Like find_project, but the name of a subproject also works -> (its project, subproject).
+    Only for reading and placing tasks: completing "Aplikacja urlopowa" must not complete all of FRRR."""
+    ref_n = _norm(_link_target(ref))
+    if not any(ref_n in (p.id, _norm(p.name)) for p in projects):
+        hits = [(p, s) for p in projects for s in p.subprojects if ref_n in (_norm(s), _norm(f"{p.name}/{s}"))]
+        if len(hits) == 1:
+            return hits[0]
+    return find_project(ref, projects), None
+
+
+def pick_subproject(p: Project, subproject: str | None, root: str) -> str:
+    """Folder name inside the project, "" = the project's own folder. Leaving it out is refused when the project
+    has subprojects, so a task never lands in the main folder just because nobody thought about it."""
+    folders = [d.name for d in os.scandir(vault.resolve(p.dir, root)) if d.is_dir() and not d.name.startswith(".")]
+    if subproject is None:
+        if p.subprojects:
+            raise ProjectError(f"{p.name} ma podprojekty: {', '.join(p.subprojects)}. Podaj subproject: jeden z nich albo "
+                               "'' (pusty), jeśli task dotyczy całego projektu. Nic nie zapisałem.")
+        return ""
+    if not subproject.strip():
+        return ""
+    for name in folders:
+        if _norm(name) == _norm(subproject):
+            return name
+    raise ProjectError(f"{p.name} nie ma podprojektu „{subproject}”. Dostępne: {', '.join(p.subprojects) or 'brak'}.")
+
+
+def subproject_section(p: Project, subproject: str) -> str:
+    """Checklist section its tasks already use (often named differently than the folder), else the folder name."""
+    used = [t.section for t in p.tasks if t.subproject == subproject and t.section]
+    return max(used, key=used.count) if subproject and used else subproject
+
+
 def find_task(ref: str, projects: list[Project], project: str | None = None) -> tuple[Project, Task]:
-    pool = [find_project(project, projects)] if project else projects
+    pool = [find_place(project, projects)[0]] if project else projects
     ref_n = _norm(_link_target(ref))
     exact, partial = [], []
     for p in pool:
@@ -523,7 +576,7 @@ def list_projects(status: str | None = None, tag: str | None = None, root: str |
 
 
 def project_details(ref: str, root: str | None = None) -> dict:
-    p = find_project(ref, load_all(root))
+    p, subproject = find_place(ref, load_all(root))
     tree = []
 
     def walk(item: Item, depth: int):
@@ -543,6 +596,8 @@ def project_details(ref: str, root: str | None = None) -> dict:
     loose = [t.summary() for t in p.tasks if t.item is None]
     out = {**p.summary(), "goal": p.goal, "checklist": tree, "tasks": [t.summary() for t in p.tasks],
            "notes": p.notes}
+    if subproject:
+        out["asked_subproject"] = subproject
     if loose:
         out["tasks_not_in_checklist"] = [t["title"] for t in loose]
     issues = check_consistency(p)
@@ -925,11 +980,12 @@ def op_create_project(batch: Batch, projects: list[Project], name: str, status: 
 
 def op_create_task(batch: Batch, projects: list[Project], project: str, title: str, section: str = "",
                    parent: str = "", priority=None, due=None, tags=None, description: str = "",
-                   criteria=None, state: str = "todo") -> dict:
-    p = find_project(project, projects)
+                   criteria=None, state: str = "todo", subproject: str | None = None) -> dict:
+    p, named = find_place(project, projects)
     title = _valid_name(title, "tasku")
+    subproject = pick_subproject(p, subproject or named or subproject, batch.root)
     stem = f"{p.name} - {title}"
-    rel = f"{p.dir}/{stem}.md"
+    rel = "/".join(x for x in (p.dir, subproject, f"{stem}.md") if x)
     if batch.text(rel) is not None or any(_norm(t.title) == _norm(title) for t in p.tasks):
         raise ProjectError(f"Task „{title}” już jest w projekcie {p.name}.")
     if state not in STATE_CHARS:
@@ -942,6 +998,7 @@ def op_create_task(batch: Batch, projects: list[Project], project: str, title: s
         parent_item = cands[0]
         section = section or parent_item.section
         parent = parent_item.name
+    section = section or subproject_section(p, subproject)
     tid = _new_id("task", f"{p.name}/{stem}", {t.id for pp in projects for t in pp.tasks})
     fm = set_frontmatter([], {
         "id": tid, "priority": _valid_priority(priority) if priority not in (None, "") else (p.priority or DEFAULT_PRIORITY),
@@ -957,7 +1014,7 @@ def op_create_task(batch: Batch, projects: list[Project], project: str, title: s
         if parent_item and pi is None:
             pi = next((i for i in cur if i.name == parent_item.name), None)
         batch.put(p.note, _insert_item(note_text, p.name, title, section, pi, STATE_CHARS[state]), "checklista")
-    return {"task": title, "id": tid, "project": p.name, "path": rel}
+    return {"task": title, "id": tid, "project": p.name, "subproject": subproject, "path": rel}
 
 
 def _current_item(batch: Batch, p: Project, task: Task) -> Item | None:
@@ -1011,9 +1068,20 @@ def op_set_task_state(batch: Batch, projects: list[Project], task: str, state: s
 def op_update_task(batch: Batch, projects: list[Project], task: str, project: str | None = None,
                    **fields) -> dict:
     """fields: title, priority, due, tags, add_tags, remove_tags, section, parent, description, criteria,
-    state, move_to_project."""
+    state, move_to_project, subproject (in the target project when moving)."""
     p, t = find_task(task, projects, project)
     changed = []
+    target, named = find_place(fields["move_to_project"], projects) if fields.get("move_to_project") else (p, None)
+    subproject = fields.get("subproject")
+    if subproject is None:
+        subproject = named
+    if target.id != p.id or subproject is not None:
+        subproject = pick_subproject(target, subproject, batch.root)
+    if target.id == p.id and subproject not in (None, t.subproject):
+        if subproject and not fields.get("section") and not fields.get("parent"):
+            fields["section"] = subproject_section(p, subproject)
+    elif target.id == p.id:
+        subproject = None  # already there
     if fields.get("state"):
         op_set_task_state(batch, projects, t.id, fields["state"], p.name)
         changed.append("stan")
@@ -1085,11 +1153,18 @@ def op_update_task(batch: Batch, projects: list[Project], task: str, project: st
         new_title = _valid_name(fields["title"], "tasku")
         rename_task(batch, p, t, new_title)
         changed.append("nazwa")
-    if fields.get("move_to_project"):
-        target = find_project(fields["move_to_project"], projects)
-        if target.id != p.id:
-            move_task(batch, projects, p, t, target)
-            changed.append("projekt")
+    if target.id != p.id:
+        move_task(batch, projects, p, t, target, subproject)
+        changed.append("projekt")
+    elif subproject is not None:
+        src = next((dst for s, dst in batch.moves if s == t.path), t.path)  # renamed in the same call
+        dst = "/".join(x for x in (p.dir, subproject, src.rsplit("/", 1)[-1]) if x)
+        if src == t.path:
+            _queue_move(batch, src, dst)
+        else:
+            batch.moves[batch.moves.index((t.path, src))] = (t.path, dst)
+            batch.changes[t.path].move_to = dst
+        changed.append("podprojekt")
     if not changed:
         raise ProjectError("Nie podano nic do zmiany.")
     return {"task": fields.get("title") or t.title, "project": p.name, "changed": changed}
@@ -1137,7 +1212,7 @@ def _queue_move(batch: Batch, src: str, dst: str):
     batch.moves.append((src, dst))
 
 
-def move_task(batch: Batch, projects: list[Project], p: Project, t: Task, target: Project):
+def move_task(batch: Batch, projects: list[Project], p: Project, t: Task, target: Project, subproject: str = ""):
     if any(_norm(x.title) == _norm(t.title) for x in target.tasks):
         raise ProjectError(f"Projekt {target.name} ma już task „{t.title}”.")
     item = _current_item(batch, p, t)
@@ -1148,16 +1223,17 @@ def move_task(batch: Batch, projects: list[Project], p: Project, t: Task, target
     text = _update_fm_text(batch.text(t.path), {"project": f"[[{target.name}]]"}, TASK_ORDER)
     bom, fm, body, nl = split_note(text)
     body = body.replace(f"[[{p.name}]]", f"[[{target.name}]]")
-    body = _set_body_line(body, "Sekcja:", "", nl)
+    section = subproject_section(target, subproject)
+    body = _set_body_line(body, "Sekcja:", section, nl)
     body = _set_body_line(body, "Zadanie nadrzędne:", "", nl)
     old_stem = t.path.rsplit("/", 1)[-1][:-3]
     new_stem = f"{target.name} - {t.title}"
-    new_rel = f"{target.dir}/{new_stem}.md"
+    new_rel = "/".join(x for x in (target.dir, subproject, f"{new_stem}.md") if x)
     batch.put(t.path, join_note(bom, fm, body, nl), f"przeniesiony do {target.name}")
     _queue_move(batch, t.path, new_rel)
     _rewrite_name_links(batch, old_stem, new_stem, t.title, ROOT_REL)
     if target.note:
-        batch.put(target.note, _insert_item(batch.text(target.note), target.name, t.title, "", None, char), "checklista")
+        batch.put(target.note, _insert_item(batch.text(target.note), target.name, t.title, section, None, char), "checklista")
 
 
 def op_update_project(batch: Batch, projects: list[Project], project: str, **fields) -> dict:
