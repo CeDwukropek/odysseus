@@ -319,3 +319,36 @@ def test_completing_a_project_over_mcp_only_proposes_a_plan(root, tmp_path, monk
     vault.apply_plan(res["plan_id"])
     assert next(p for p in P.load_all(root) if p.name == "Dron").status == "zakonczony"
     assert "pending" not in M.run("projects_complete", {"project": "Dron"})
+
+
+def test_rename_project_moves_files_and_links_together(firma, tmp_path, monkeypatch):
+    from mcp_servers import projects_server as M
+    monkeypatch.setattr(vault, "VAULT_ROOT", firma)
+    monkeypatch.setattr(S, "_dir", lambda: str(tmp_path))
+    S.save_settings({"calendar": {"hidden_projects": ["firma"], "project_colors": {"Firma": "#112233"}}})
+    write(firma, "Uczelnia/x.md", "[[Firma]] [[Firma|Firma]] ![[Projects/Firma/Umowy/Firma - szablon.md#Opis|wzór]] [[Firmament]] "
+                                  "[[Firma - brak pliku]]\r\n")
+    before = P.project_details("Firma", root=firma)
+    with pytest.raises(P.ProjectError, match="już istnieje"):
+        M.run("projects_rename", {"project": "Firma", "name": "nowy"})
+    M.run("projects_rename", {"project": "Firma", "name": "Spółka"})
+    after = P.project_details("Spółka", root=firma)
+    assert not os.path.exists(os.path.join(firma, f"{BASE}/Firma"))
+    assert after["id"] == before["id"] and after["subprojects"] == before["subprojects"]
+    assert [(t["title"], t.get("section")) for t in after["tasks"]] == [(t["title"], t.get("section")) for t in before["tasks"]]
+    assert "tasks_not_in_checklist" not in after
+    assert "# Spółka\n" in read(firma, f"{BASE}/Spółka/Spółka.md")
+    assert read(firma, "Uczelnia/x.md") == ("[[Spółka]] [[Spółka|Spółka]] ![[Projects/Spółka/Umowy/Spółka - szablon.md#Opis|wzór]] "
+                                            "[[Firmament]] [[Firma - brak pliku]]\r\n")
+    assert S.settings()["calendar"]["hidden_projects"] == ["Spółka"]
+    assert S.settings()["calendar"]["project_colors"] == {"Spółka": "#112233"}
+    with pytest.raises(P.ProjectError, match="już nazywa się"):
+        M.run("projects_rename", {"project": "Spółka", "name": "Spółka"})
+
+
+def test_rename_repairs_a_folder_renamed_by_hand(firma):
+    os.rename(os.path.join(firma, f"{BASE}/Firma"), os.path.join(firma, f"{BASE}/Firmy"))
+    assert P.project_details("Firmy", root=firma)["tasks"] == []
+    P.run("rename_project", {"project": "Firmy", "name": "Firmy"}, root=firma)
+    p = P.project_details("Firmy", root=firma)
+    assert p["id"] == "f1f1f1f1" and {t["title"] for t in p["tasks"]} == {"wspólne", "szablon"}

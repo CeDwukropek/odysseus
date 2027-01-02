@@ -80,6 +80,13 @@ async def list_tools() -> list[Tool]:
                  "project": _s("Nazwa albo id"), "status": _s("Nowy status", enum=STATUS_ENUM), "priority": _PRIO,
                  "tags": {**_TAGS, "description": "Zastępuje wszystkie tagi"}, "add_tags": _TAGS, "remove_tags": _TAGS,
                  "start": _s("Start, '' usuwa"), "end": _s("Koniec, '' usuwa"), "goal": _s("Nowy cel (zastępuje)")}}),
+        Tool(name="projects_rename", annotations=_WRITE,
+             description="Projekty: zmień nazwę projektu, np. popraw literówkę. Zmienia naraz folder, notatkę główną, pliki tasków "
+                         "i wszystkie linki w vaulcie; status, terminy i taski zostają. Naprawia też projekt, w którym ręcznie "
+                         "zmieniono nazwę samego folderu (wtedy project i name to ta sama, poprawna nazwa). "
+                         "Nazwę tasku zmienia tasks_update.",
+             inputSchema={"type": "object", "additionalProperties": False, "required": ["project", "name"], "properties": {
+                 "project": _s("Obecna nazwa (jak w projects_list) albo id"), "name": _s("Nowa nazwa")}}),
         Tool(name="projects_complete", annotations=_WRITE,
              description="Projekty: zaproponuj zakończenie całego projektu — wszystkie taski i pozycje checklisty jako zrobione, "
                          "status zakonczony, data końca dziś (jeśli brak). Nic nie zmienia od razu: plan czeka na zatwierdzenie "
@@ -154,6 +161,13 @@ def run(name: str, a: dict):
             "name", "status", "priority", "tags", "start", "end", "goal", "sections", "assumptions") if k in a})
     if name == "projects_update":
         return projects.run("update_project", a)
+    if name == "projects_rename":
+        from src import projects_service
+        before = projects.find_project(a["project"], projects.load_all()).name
+        res = projects.run("rename_project", {"project": a["project"], "name": a["name"]})
+        projects_service.rename_in_settings({before, res["old_name"]}, res["project"])
+        res["written"] = len(res["written"])  # dozens of paths would only fill a small model's context
+        return res
     if name == "projects_complete":
         # Always a plan: an "allow" given earlier in the chat covers every tool, and a model once closed a project unasked.
         res = projects.run("complete_project", {"project": a["project"]}, propose=True)

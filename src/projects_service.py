@@ -158,6 +158,18 @@ def save_settings(data: dict) -> dict:
     return s
 
 
+def rename_in_settings(old_names: set[str], new: str) -> None:
+    """Hidden projects and colours are kept by name."""
+    s = settings()
+    c = s["calendar"]
+    old = {n.lower() for n in old_names}
+    hidden = [new if n.lower() in old else n for n in c["hidden_projects"]]
+    colors = {new if n.lower() in old else n: v for n, v in c["project_colors"].items()}
+    if hidden != c["hidden_projects"] or colors != c["project_colors"]:
+        c["hidden_projects"], c["project_colors"] = hidden, colors
+        save_settings(s)
+
+
 # ---------------------------------------------------------------- calendar model
 
 def _fmt(template: str, **values) -> str:

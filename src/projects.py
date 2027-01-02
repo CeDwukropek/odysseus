@@ -1279,6 +1279,63 @@ def op_update_project(batch: Batch, projects: list[Project], project: str, **fie
     return {"project": p.name, "changed": [k for k in updates if k != "id"] + (["cel"] if fields.get("goal") is not None else [])}
 
 
+def op_rename_project(batch: Batch, projects: list[Project], project: str, name: str) -> dict:
+    """Folder, project note, "<Projekt> - *.md" files, and links to them in the whole vault."""
+    p = find_project(project, projects)
+    name = _valid_name(name, "projektu")
+    if any(_norm(x.name) == _norm(name) for x in projects if x.dir != p.dir):
+        raise ProjectError(f"Projekt „{name}” już istnieje.")
+    top = vault.resolve(p.dir, batch.root)
+    old = p.name
+    if not p.note:
+        # The folder was renamed by hand: its note, the only one here with a project status, still has the old name.
+        named = [f[:-3] for f in sorted(os.listdir(top)) if f.endswith(".md") and not f.startswith(".")
+                 and parse_frontmatter(split_note(batch.text(f"{p.dir}/{f}"))[1]).get("status") in STATUSES]
+        if len(named) > 1:
+            raise ProjectError(f"W folderze {p.name} kilka notatek wygląda na główną: {', '.join(named)}. Nic nie zmieniłem.")
+        old = named[0] if named else old
+    stems = {p.name: name, old: name}
+    files = []
+    for dirpath, _, names in vault._walk(top):
+        for fname in names:
+            stem, ext = os.path.splitext(fname)
+            if (stem == old and dirpath == top and ext == ".md") or stem.startswith(old + " - "):
+                stems[stem] = name + stem[len(old):]
+                files.append((vault._rel(os.path.join(dirpath, fname), batch.root), stems[stem] + ext))
+
+    def relink(m):
+        parts = [stems.get(x, stems[x[:-3]] + ".md" if x.endswith(".md") and x[:-3] in stems else x)
+                 for x in m.group(1).split("/")]
+        alias = name if m.group(3) == old else m.group(3)
+        return f"[[{'/'.join(parts)}{m.group(2) or ''}" + (f"|{alias}" if alias is not None else "") + "]]"
+
+    for dirpath, _, names in vault._walk(batch.root):
+        for fname in names:
+            if fname.endswith(".md"):
+                rel = vault._rel(os.path.join(dirpath, fname), batch.root)
+                try:
+                    text = batch.text(rel)
+                except (OSError, UnicodeDecodeError):
+                    continue
+                batch.put(rel, re.sub(r"\[\[([^\]|#]+)(#[^\]|]*)?(?:\|([^\]]*))?\]\]", relink, text), "linki")
+    note = f"{p.dir}/{old}.md"
+    text = batch.text(note)
+    if text is not None:
+        text = re.sub(rf"^# {re.escape(old)}[ \t]*(?=\r?$)", lambda _: f"# {name}", text, count=1, flags=re.M)
+        if not parse_frontmatter(split_note(text)[1]).get("id"):
+            text = _update_fm_text(text, {"id": p.id}, PROJECT_ORDER)  # the fallback id comes from the name
+        batch.put(note, text, "nazwa")
+    for rel, new in files:
+        dst = f"{rel.rsplit('/', 1)[0]}/{new}"
+        if dst != rel:
+            _queue_move(batch, rel, dst)
+    if name != p.name:
+        _queue_move(batch, p.dir, f"{p.dir.rsplit('/', 1)[0]}/{name}")
+    if not batch.moves:
+        raise ProjectError(f"Projekt już nazywa się „{name}”.")
+    return {"project": name, "old_name": old, "id": p.id, "renamed_files": sum(r.rsplit("/", 1)[-1] != n for r, n in files)}
+
+
 def op_complete_project(batch: Batch, projects: list[Project], project: str) -> dict:
     p = find_project(project, projects)
     closed = []
@@ -1599,7 +1656,7 @@ def run(op: str, args: dict, *, propose: bool = False, root: str | None = None) 
     """Compute an operation, then apply it (default) or store it as a plan for the user to approve."""
     ops = {"create_project": op_create_project, "create_task": op_create_task, "update_task": op_update_task,
            "set_task_state": op_set_task_state, "update_project": op_update_project,
-           "complete_project": op_complete_project}
+           "complete_project": op_complete_project, "rename_project": op_rename_project}
     if op not in ops:
         raise ProjectError(f"Nieznana operacja: {op}")
     root = os.path.realpath(root or vault.VAULT_ROOT)
