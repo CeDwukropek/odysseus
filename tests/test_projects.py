@@ -304,3 +304,18 @@ def test_task_moves_between_subprojects_and_projects(firma):
         P.run("update_task", {"task": "model", "move_to_project": "Firma"}, root=firma)
     P.run("update_task", {"task": "model", "move_to_project": "Strona"}, root=firma)
     assert "Sekcja: Strona" in read(firma, f"{BASE}/Firma/Strona/Firma - model.md")
+
+
+def test_completing_a_project_over_mcp_only_proposes_a_plan(root, tmp_path, monkeypatch):
+    from mcp_servers import projects_server as M
+    monkeypatch.setattr(vault, "VAULT_ROOT", root)
+    monkeypatch.setattr(vault, "_plans_dir", lambda: str(tmp_path / "plans"))
+    monkeypatch.setattr(M, "_notify", lambda *a: None)
+    rel = f"{BASE}/0_W TRAKCIE/Dron/Dron.md"
+    before = read(root, rel)
+    first, res = M.run("projects_complete", {"project": "Dron"}), M.run("projects_complete", {"project": "Dron"})
+    assert read(root, rel) == before and res["pending"] and "model" in res["tasks_to_close"]
+    assert [p["id"] for p in vault.list_plans() if p["status"] == "pending"] == [res["plan_id"]] != [first["plan_id"]]
+    vault.apply_plan(res["plan_id"])
+    assert next(p for p in P.load_all(root) if p.name == "Dron").status == "zakonczony"
+    assert "pending" not in M.run("projects_complete", {"project": "Dron"})

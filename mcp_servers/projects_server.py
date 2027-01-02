@@ -81,8 +81,9 @@ async def list_tools() -> list[Tool]:
                  "tags": {**_TAGS, "description": "Zastępuje wszystkie tagi"}, "add_tags": _TAGS, "remove_tags": _TAGS,
                  "start": _s("Start, '' usuwa"), "end": _s("Koniec, '' usuwa"), "goal": _s("Nowy cel (zastępuje)")}}),
         Tool(name="projects_complete", annotations=_WRITE,
-             description="Projekty: zakończ cały projekt — wszystkie taski i pozycje checklisty jako zrobione, "
-                         "status zakonczony, data końca dziś (jeśli brak). Użyj tylko, gdy użytkownik tak powie.",
+             description="Projekty: zaproponuj zakończenie całego projektu — wszystkie taski i pozycje checklisty jako zrobione, "
+                         "status zakonczony, data końca dziś (jeśli brak). Nic nie zmienia od razu: plan czeka na zatwierdzenie "
+                         "w oknie „Porządki w vaulcie”. Użyj tylko, gdy użytkownik prosi o zakończenie projektu.",
              inputSchema={"type": "object", "additionalProperties": False, "required": ["project"],
                           "properties": {"project": _s("Nazwa albo id")}}),
         Tool(name="tasks_create", annotations=_WRITE,
@@ -154,7 +155,13 @@ def run(name: str, a: dict):
     if name == "projects_update":
         return projects.run("update_project", a)
     if name == "projects_complete":
-        return projects.run("complete_project", {"project": a["project"]})
+        # Always a plan: an "allow" given earlier in the chat covers every tool, and a model once closed a project unasked.
+        res = projects.run("complete_project", {"project": a["project"]}, propose=True)
+        if not res.get("pending"):
+            return {**res, "message": "Projekt był już zamknięty, nic nie zmieniono."}
+        _notify(f"Zamknąć projekt {res['project']}?", f"Do odhaczenia: {len(res['closed_tasks'])}. Zatwierdź albo odrzuć.", "/vault")
+        return {"pending": True, "plan_id": res["plan_id"], "project": res["project"], "tasks_to_close": res["closed_tasks"],
+                "message": "Plan czeka w oknie „Porządki w vaulcie”. Projekt NIE jest jeszcze zamknięty."}
     if name == "tasks_create":
         return projects.run("create_task", a)
     if name == "tasks_update":

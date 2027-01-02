@@ -1608,8 +1608,12 @@ def run(op: str, args: dict, *, propose: bool = False, root: str | None = None) 
     if not batch.changes and not batch.moves:
         return {**result, "written": []}
     if propose:
+        kind = f"{op}:{result.get('project')}"
         plan = vault.propose([{"from": s, "to": d} for s, d in batch.moves], args.get("reason") or _describe(op, result),
-                             root=root, edits=batch.edits())
+                             root=root, edits=batch.edits(), kind=kind)
+        for old in vault.list_plans():  # a model repeating the call must not pile up plans
+            if old.get("status") == "pending" and old.get("kind") == kind and old["id"] != plan["id"]:
+                vault.reject_plan(old["id"])
         return {**result, "pending": True, "plan_id": plan["id"]}
     written = batch.apply()
     try:
@@ -1622,7 +1626,8 @@ def run(op: str, args: dict, *, propose: bool = False, root: str | None = None) 
 def _describe(op: str, result: dict) -> str:
     return {"create_task": f"Nowy task „{result.get('task')}” w {result.get('project')}",
             "create_project": f"Nowy projekt „{result.get('project')}”",
-            "complete_project": f"Zamknięcie projektu {result.get('project')}"}.get(op, f"{op}: {result}")[:500]
+            "complete_project": f"Zamknięcie projektu {result.get('project')}, do odhaczenia "
+                                f"({len(result.get('closed_tasks') or [])}): " + "; ".join(result.get("closed_tasks") or [])}.get(op, f"{op}: {result}")[:500]
 
 
 def signature(root: str | None = None) -> str:
